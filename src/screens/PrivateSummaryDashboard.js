@@ -41,11 +41,74 @@ const pm25Level = v => {
 
 const tempLevel = v => {
   if (v == null) return { label: "N/A", color: "#64748b", pct: 0 };
-  if (v >= 15 && v <= 25) return { label: "Comfortable", color: "#10b981", pct: 50 };
-  if (v >= 26 && v <= 31) return { label: "Moderate", color: "#eab308", pct: 70 };
-  if (v >= 32 && v <= 37) return { label: "Action Level", color: "#f97316", pct: 85 };
-  if (v >= 38 && v <= 42) return { label: "Very High", color: "#ef4444", pct: 95 };
-  return { label: "Severe", color: "#8b5cf6", pct: 100 };
+  if (v < 4 || v > 42) return { label: "Severe", color: "#8b5cf6", pct: 100 };
+  if (v < 15) return { label: "Low", color: "#3b82f6", pct: 25 };
+  if (v <= 25) return { label: "Comfortable", color: "#10b981", pct: 50 };
+  if (v < 32) return { label: "Moderate", color: "#eab308", pct: 70 };
+  if (v < 38) return { label: "Action Level", color: "#f97316", pct: 85 };
+  return { label: "Very High", color: "#ef4444", pct: 95 };
+};
+
+const formatDateParam = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/**
+ * Evaluate hourly (past 24h) and daily (latest day) threshold alerts for a station.
+ * Properly guards null/undefined thresholds so disabled metrics (e.g. VOC/NOx) never false-trigger.
+ */
+const evaluateStationAlerts = (histData) => {
+  const hist = Array.isArray(histData) ? histData : [];
+  const hAlerts = [];
+  const dAlerts = [];
+  if (!hist.length) return { hAlerts, dAlerts };
+
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  const recent = hist.filter(r => r.timestamp && new Date(r.timestamp).getTime() >= cutoff);
+  const hourlySample = recent.length ? recent : [hist[hist.length - 1]];
+
+  const checkMax = (field, threshold, label, unit) => {
+    if (threshold == null) return;
+    const hits = hourlySample.filter(r => r[field] != null && Number(r[field]) > threshold);
+    if (hits.length) {
+      const peak = Math.max(...hits.map(r => Number(r[field])));
+      const suffix = hits.length > 1 ? ` · ${hits.length}h` : "";
+      hAlerts.push(`${label} (${peak.toFixed(1)} > ${threshold}${unit}${suffix})`);
+    }
+  };
+
+  checkMax("pm2p5", HOURLY_THRESHOLDS.pm25, "PM2.5", " µg/m³");
+  checkMax("pm10p0", HOURLY_THRESHOLDS.pm10, "PM10", " µg/m³");
+  checkMax("dba", HOURLY_THRESHOLDS.noise, "Noise", " dBA");
+  checkMax("humidity", HOURLY_THRESHOLDS.humidity, "Humidity", "%");
+  checkMax("voc", HOURLY_THRESHOLDS.voc, "VOCs", " µg/m³");
+  checkMax("nox", HOURLY_THRESHOLDS.nox, "NOx", " ppb");
+
+  if (HOURLY_THRESHOLDS.temperature != null) {
+    const tempHits = hourlySample.filter(
+      r => r.temperature != null && (Number(r.temperature) > HOURLY_THRESHOLDS.temperature || Number(r.temperature) < 15)
+    );
+    if (tempHits.length) {
+      const highHits = tempHits.filter(r => Number(r.temperature) > HOURLY_THRESHOLDS.temperature);
+      const extreme = highHits.length
+        ? Math.max(...highHits.map(r => Number(r.temperature)))
+        : Math.min(...tempHits.map(r => Number(r.temperature)));
+      const suffix = tempHits.length > 1 ? ` · ${tempHits.length}h` : "";
+      hAlerts.push(`Temp (${extreme.toFixed(1)}°C outside 15-${HOURLY_THRESHOLDS.temperature}°C${suffix})`);
+    }
+  }
+
+  const dailyAvgs = groupReadingsByDay(hist);
+  const lastDaily = dailyAvgs.length ? dailyAvgs[dailyAvgs.length - 1] : null;
+  if (lastDaily) {
+    if (DAILY_THRESHOLDS.pm25 != null && lastDaily.pm2p5 != null && lastDaily.pm2p5 > DAILY_THRESHOLDS.pm25) {
+      dAlerts.push(`PM2.5 (${Number(lastDaily.pm2p5).toFixed(1)} > ${DAILY_THRESHOLDS.pm25} µg/m³)`);
+    }
+    if (DAILY_THRESHOLDS.pm10 != null && lastDaily.pm10p0 != null && lastDaily.pm10p0 > DAILY_THRESHOLDS.pm10) {
+      dAlerts.push(`PM10 (${Number(lastDaily.pm10p0).toFixed(1)} > ${DAILY_THRESHOLDS.pm10} µg/m³)`);
+    }
+  }
+
+  return { hAlerts, dAlerts };
 };
 
 
@@ -208,25 +271,8 @@ const Card = ({ station, histData, busy, onView }) => {
   const p10l = pm10Level(pm10);
   const nl = noiseLevel(dba);
 
-  const dailyAvgs = groupReadingsByDay(histData);
-  const lastDaily = dailyAvgs.length ? dailyAvgs[dailyAvgs.length - 1] : null;
-
-  const hasHourlyAlert = last && (
-    (last.pm2p5 != null && last.pm2p5 > HOURLY_THRESHOLDS.pm25) ||
-    (last.pm10p0 != null && last.pm10p0 > HOURLY_THRESHOLDS.pm10) ||
-    (last.dba != null && last.dba > HOURLY_THRESHOLDS.noise) ||
-    (last.temperature != null && (last.temperature > HOURLY_THRESHOLDS.temperature || last.temperature < 15)) ||
-    (last.humidity != null && last.humidity > HOURLY_THRESHOLDS.humidity) ||
-    (last.voc != null && last.voc > HOURLY_THRESHOLDS.voc) ||
-    (last.nox != null && last.nox > HOURLY_THRESHOLDS.nox)
-  );
-
-  const hasDailyAlert = lastDaily && (
-    (lastDaily.pm2p5 != null && lastDaily.pm2p5 > DAILY_THRESHOLDS.pm25) ||
-    (lastDaily.pm10p0 != null && lastDaily.pm10p0 > DAILY_THRESHOLDS.pm10)
-  );
-
-  const alert = hasHourlyAlert || hasDailyAlert;
+  const { hAlerts, dAlerts } = evaluateStationAlerts(histData);
+  const alert = hAlerts.length > 0 || dAlerts.length > 0;
   const accentColor = alert ? "#ef4444" : "#3b82f6";
 
   return (
@@ -464,18 +510,44 @@ export default function PrivateSummaryDashboard() {
       let data = [];
       const designatedSid = getDesignatedSensorId(s);
       if (designatedSid) {
+        const headers = tok ? { Authorization: `Bearer ${tok}` } : {};
         try {
-          const d = new Date();
-          const end = d.toISOString();
-          d.setDate(d.getDate() - 90); // 90-day window so long-offline sensors still show last known values
-          const start = d.toISOString();
+          const today = new Date();
+          const weekAgo = new Date(today);
+          weekAgo.setDate(today.getDate() - 7);
           const nr = await axios.get(`${API_BASE}/api/nodedata/aggregated`, {
-            params: { sensor_id: designatedSid, start, end, resolution: 'hourly' },
-            headers: tok ? { Authorization: `Bearer ${tok}` } : {}
+            params: {
+              sensor_id: designatedSid,
+              start: formatDateParam(weekAgo),
+              end: formatDateParam(today),
+              resolution: 'hourly',
+            },
+            headers,
           });
           if (nr.data && Array.isArray(nr.data)) data = nr.data;
         } catch (e) {
-          console.warn("Failed fetch for", s.name, designatedSid);
+          console.warn("Failed 7-day hourly fetch for", s.name, designatedSid);
+        }
+
+        // Fallback for long-offline sensors: lightweight 90-day daily query so last known values still show
+        if (!data.length) {
+          try {
+            const today = new Date();
+            const ninetyAgo = new Date(today);
+            ninetyAgo.setDate(today.getDate() - 90);
+            const fb = await axios.get(`${API_BASE}/api/nodedata/aggregated`, {
+              params: {
+                sensor_id: designatedSid,
+                start: formatDateParam(ninetyAgo),
+                end: formatDateParam(today),
+                resolution: 'daily',
+              },
+              headers,
+            });
+            if (fb.data && Array.isArray(fb.data)) data = fb.data;
+          } catch (e) {
+            console.warn("Failed 90-day daily fallback for", s.name, designatedSid);
+          }
         }
       }
 
@@ -516,27 +588,9 @@ export default function PrivateSummaryDashboard() {
   let totalHourlyAlerts = 0;
   let totalDailyAlerts = 0;
   stations.forEach(s => {
-    const hist = readings[s._id] || [];
-    const last = hist.length ? hist[hist.length - 1] : null;
-
-    // Count active hourly alerts from the latest reading only
-    if (last) {
-      if ((last.pm2p5 || 0) > HOURLY_THRESHOLDS.pm25) totalHourlyAlerts++;
-      if ((last.pm10p0 || 0) > HOURLY_THRESHOLDS.pm10) totalHourlyAlerts++;
-      if ((last.dba || 0) > HOURLY_THRESHOLDS.noise) totalHourlyAlerts++;
-      if (last.temperature != null && (last.temperature > HOURLY_THRESHOLDS.temperature || last.temperature < 15)) totalHourlyAlerts++;
-      if ((last.humidity || 0) > HOURLY_THRESHOLDS.humidity) totalHourlyAlerts++;
-      if ((last.voc || 0) > HOURLY_THRESHOLDS.voc) totalHourlyAlerts++;
-      if ((last.nox || 0) > HOURLY_THRESHOLDS.nox) totalHourlyAlerts++;
-    }
-
-    // Count active daily alerts from the latest day only
-    const dailyAvgs = groupReadingsByDay(hist);
-    const lastDaily = dailyAvgs.length ? dailyAvgs[dailyAvgs.length - 1] : null;
-    if (lastDaily) {
-      if ((lastDaily.pm2p5 || 0) > DAILY_THRESHOLDS.pm25) totalDailyAlerts++;
-      if ((lastDaily.pm10p0 || 0) > DAILY_THRESHOLDS.pm10) totalDailyAlerts++;
-    }
+    const { hAlerts, dAlerts } = evaluateStationAlerts(readings[s._id]);
+    totalHourlyAlerts += hAlerts.length;
+    totalDailyAlerts += dAlerts.length;
   });
 
   return (
@@ -624,53 +678,12 @@ export default function PrivateSummaryDashboard() {
               <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "16px" }}>
                 <span style={{ fontSize: "20px" }}>🚨</span>
                 <div style={{ fontSize: "18px", fontWeight: 850, color: "#0f172a", letterSpacing: "-0.5px" }}>
-                  Active Alerts Summary (Both Sensors)
+                  Active Alerts Summary (Past 24 Hours)
                 </div>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "20px" }}>
                 {stations.map(s => {
-                  const hist = readings[s._id] || [];
-                  const last = hist.length ? hist[hist.length - 1] : null;
-                  const dailyAvgs = groupReadingsByDay(hist);
-                  const lastDaily = dailyAvgs.length ? dailyAvgs[dailyAvgs.length - 1] : null;
-
-                  const hAlerts = [];
-                  if (last) {
-                    if (last.pm2p5 != null && last.pm2p5 > HOURLY_THRESHOLDS.pm25) {
-                      hAlerts.push(`PM2.5 (${Number(last.pm2p5).toFixed(1)} > ${HOURLY_THRESHOLDS.pm25} µg/m³)`);
-                    }
-                    if (last.pm10p0 != null && last.pm10p0 > HOURLY_THRESHOLDS.pm10) {
-                      hAlerts.push(`PM10 (${Number(last.pm10p0).toFixed(1)} > ${HOURLY_THRESHOLDS.pm10} µg/m³)`);
-                    }
-
-                    if (last.dba != null && last.dba > HOURLY_THRESHOLDS.noise) {
-                      hAlerts.push(`Noise (${Number(last.dba).toFixed(1)} > ${HOURLY_THRESHOLDS.noise} dBA)`);
-                    }
-                    if (last.temperature != null && (last.temperature > HOURLY_THRESHOLDS.temperature || last.temperature < 15)) {
-                      hAlerts.push(`Temp (${Number(last.temperature).toFixed(1)}°C outside 15-${HOURLY_THRESHOLDS.temperature}°C)`);
-                    }
-                    if (last.humidity != null && last.humidity > HOURLY_THRESHOLDS.humidity) {
-                      hAlerts.push(`Humidity (${Number(last.humidity).toFixed(1)}% > ${HOURLY_THRESHOLDS.humidity}%)`);
-                    }
-                    if (last.voc != null && last.voc > HOURLY_THRESHOLDS.voc) {
-                      hAlerts.push(`VOCs (${Number(last.voc).toFixed(1)} > ${HOURLY_THRESHOLDS.voc} µg/m³)`);
-                    }
-                    if (last.nox != null && last.nox > HOURLY_THRESHOLDS.nox) {
-                      hAlerts.push(`NOx (${Number(last.nox).toFixed(1)} > ${HOURLY_THRESHOLDS.nox} ppb)`);
-                    }
-                  }
-
-                  const dAlerts = [];
-                  if (lastDaily) {
-                    if (lastDaily.pm2p5 != null && lastDaily.pm2p5 > DAILY_THRESHOLDS.pm25) {
-                      dAlerts.push(`PM2.5 (${Number(lastDaily.pm2p5).toFixed(1)} > ${DAILY_THRESHOLDS.pm25} µg/m³)`);
-                    }
-                    if (lastDaily.pm10p0 != null && lastDaily.pm10p0 > DAILY_THRESHOLDS.pm10) {
-                      dAlerts.push(`PM10 (${Number(lastDaily.pm10p0).toFixed(1)} > ${DAILY_THRESHOLDS.pm10} µg/m³)`);
-                    }
-
-                  }
-
+                  const { hAlerts, dAlerts } = evaluateStationAlerts(readings[s._id]);
                   const hasAny = hAlerts.length > 0 || dAlerts.length > 0;
 
                   return (

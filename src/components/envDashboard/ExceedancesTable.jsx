@@ -20,8 +20,13 @@ const SEVERITY_BANDS = {
 
 const getSeverityLevel = (value, threshold, paramKey) => {
   if (threshold == null || value <= threshold) return null;
+  if (paramKey === "dba" && threshold >= 85) {
+    if (value <= 95) return "moderate";
+    if (value <= 105) return "high";
+    return "veryHigh";
+  }
   const bands = SEVERITY_BANDS[paramKey];
-  if (bands) {
+  if (bands && bands.moderate > threshold) {
     if (value <= bands.moderate) return "moderate";
     if (value <= bands.high) return "high";
     return "veryHigh";

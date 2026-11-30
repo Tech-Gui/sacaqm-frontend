@@ -15,18 +15,23 @@ import {
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
 
 const SEVERITY_BANDS = {
-  pm1p0: { moderate: 55, high: 75 },
-  pm2p5: { moderate: 55, high: 75 },
-  pm4p0: { moderate: 55, high: 75 },
-  pm10p0: { moderate: 110, high: 150 },
+  pm1p0: { moderate: 128, high: 203 },
+  pm2p5: { moderate: 128, high: 203 },
+  pm4p0: { moderate: 128, high: 203 },
+  pm10p0: { moderate: 215, high: 290 },
   dba: { moderate: 85, high: 100 },
   co2: { moderate: 1400, high: 2000 },
 };
 
 const getSeverityLevel = (value, threshold, paramKey) => {
   if (threshold == null || value <= threshold) return null;
+  if (paramKey === "dba" && threshold >= 85) {
+    if (value <= 95) return "moderate";
+    if (value <= 105) return "high";
+    return "veryHigh";
+  }
   const bands = SEVERITY_BANDS[paramKey];
-  if (bands) {
+  if (bands && bands.moderate > threshold) {
     if (value <= bands.moderate) return "moderate";
     if (value <= bands.high) return "high";
     return "veryHigh";
