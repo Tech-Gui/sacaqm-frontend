@@ -46,12 +46,13 @@
 .widget-card {
   position: relative;
   overflow: hidden;
-  transition: box-shadow 180ms ease, transform 180ms ease;
+  box-shadow: none !important;
+  transition: transform 180ms ease;
   background-image: linear-gradient(180deg, rgba(248, 250, 252, 0.44), #fff 34%);
 }
 
 .widget-card:not(.widget-card-bare):hover {
-  box-shadow: 0 13px 32px rgba(15, 23, 42, 0.1) !important;
+  box-shadow: none !important;
   transform: translateY(-1px);
 }
 
@@ -63,7 +64,7 @@
   padding: 17px 20px !important;
   background: #fff !important;
   border-color: #eadfce !important;
-  box-shadow: 0 5px 16px rgba(30, 41, 59, .07) !important;
+  box-shadow: none !important;
 }
 
 .aqi-publisher-brand {
@@ -143,7 +144,7 @@
   padding: 14px 16px;
   border: 1px solid;
   border-radius: 12px;
-  box-shadow: 0 4px 13px rgba(15, 23, 42, .045);
+  box-shadow: none;
 }
 
 .aq-alert-banner.is-clear {
@@ -226,7 +227,7 @@
   background: #fbfdff;
   color: #20334a;
   font: inherit;
-  box-shadow: 0 2px 5px rgba(15, 23, 42, .025);
+  box-shadow: none;
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
@@ -373,8 +374,6 @@
 }
 
 /* Compact publisher style for the highest-reading station card. */
-.widget-card-worst-stations.is-healthy { border-top-color: #16a34a !important; }
-.widget-card-worst-stations.is-unhealthy { border-top-color: #e63946 !important; }
 .widget-card-worst-stations .worst-station-compact {
   display: flex;
   align-items: center;
@@ -383,14 +382,11 @@
   padding: 10px 12px;
   border: 1px solid #e5edf1;
   border-radius: 9px;
-  background: linear-gradient(100deg, #f5fbf7, #fff);
+  background: #f8fafc;
 }
-.widget-card-worst-stations.is-healthy .worst-station-compact { border-color: #b9e3c8; background: #f0faf3; }
-.widget-card-worst-stations.is-unhealthy .worst-station-compact { border-color: #f3c5c9; background: #fff5f5; }
 .worst-station-compact-name { display: grid; gap: 2px; min-width: 0; }
 .worst-station-compact-name strong { overflow: hidden; color: #1d2939; font-size: .88rem; text-overflow: ellipsis; white-space: nowrap; }
 .worst-station-compact-name span { color: #718096; font-size: .7rem; }
 .worst-station-compact-value { display: flex; align-items: baseline; gap: 6px; flex-shrink: 0; }
 .worst-station-compact-value strong { color: #16a34a; font-size: 1.35rem; line-height: 1; }
-.widget-card-worst-stations.is-unhealthy .worst-station-compact-value strong { color: #dc2626; }
 .worst-station-compact-value span { color: #68778b; font-size: .68rem; }

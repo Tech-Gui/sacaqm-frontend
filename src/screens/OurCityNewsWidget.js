@@ -97,7 +97,31 @@ function normalizeStationName(value) {
   return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+const EXCLUDED_LTE_SENSOR_IDS = new Set([
+  "04B247824D38", // LTE 1/9
+  "B4BFE9C9F870", // LTE 2/9
+  "04B2478261F8", // LTE 3/9
+  "04B24782F098", // LTE 4/9
+  "04B24797D40C", // LTE 5/9
+  "04B24782F180", // LTE 6/9
+  "04B24782758C", // LTE 7/9
+  "04B2478255E8", // LTE 8/9
+  "04B247827564", // LTE 9/9
+]);
+
+function isLteStation(station) {
+  const fields = [station?.name, station?.slug, station?.description];
+  if (fields.some((value) => /(^|[^a-z])lte($|[^a-z])/i.test(String(value || "")))) {
+    return true;
+  }
+  const sensorIds = Array.isArray(station?.sensorIds) ? station.sensorIds : [];
+  return sensorIds.some((id) =>
+    EXCLUDED_LTE_SENSOR_IDS.has(String(id || "").trim().toUpperCase())
+  );
+}
+
 function isJohannesburgCityStation(station) {
+  if (isLteStation(station)) return false;
   const cityFields = [station.city, station.municipality, station.location?.city, station.location?.municipality];
   const city = cityFields.find((value) => String(value || "").trim());
   const province = String(station.province || station.state || station.location?.province || "").toLowerCase();
@@ -105,6 +129,7 @@ function isJohannesburgCityStation(station) {
   return Boolean(city && /johannesburg/i.test(String(city)) && (!province || /gauteng/i.test(province)) && (!country || /south africa|\bza\b/i.test(country)));
 }
 function isJohannesburgStation(station) {
+  if (isLteStation(station)) return false;
   const rawCountry = String(station.country || station.countryName || station.location?.country || "").toLowerCase();
   const country = rawCountry.replace(/[^a-z]/g, "");
   if (country && !["southafrica", "za", "rsa", "zaf"].includes(country) && !country.startsWith("southafrica")) return false;
@@ -141,30 +166,89 @@ function writeWidgetCache(key, data) {
 }
 
 function stationReadingCacheKey(stationId) {
-  return `sacaqm:widget:reading:${stationId}`;
+  return `sacaqm:widget:hourly-reading:${stationId}`;
 }
 
 function historyCacheKey(stationId, timeRange) {
   return `sacaqm:widget:history:${stationId}:${timeRange}`;
 }
 
+function computeLatestHourlyAverage(entries) {
+  if (!Array.isArray(entries) || !entries.length) return null;
+  const valid = entries
+    .map((entry) => ({ entry, ms: new Date(entry?.timestamp).getTime() }))
+    .filter(({ ms }) => Number.isFinite(ms));
+  if (!valid.length) return null;
+  const latestHourStart = Math.max(
+    ...valid.map(({ ms }) => Math.floor(ms / 3600000) * 3600000)
+  );
+  const hourEntries = valid
+    .filter(({ ms }) => Math.floor(ms / 3600000) * 3600000 === latestHourStart)
+    .map(({ entry }) => entry);
+  const fields = [
+    "pm1p0",
+    "pm2p5",
+    "pm4p0",
+    "pm10p0",
+    "nox",
+    "voc",
+    "co2",
+    "temperature",
+    "humidity",
+    "dba",
+  ];
+  const averaged = {
+    timestamp: new Date(latestHourStart).toISOString(),
+    count: hourEntries.length,
+  };
+  fields.forEach((field) => {
+    const nums = hourEntries
+      .map((row) => Number(row?.[field]))
+      .filter(Number.isFinite);
+    if (nums.length) {
+      averaged[field] = nums.reduce((sum, n) => sum + n, 0) / nums.length;
+    }
+  });
+  return averaged;
+}
+
 async function fetchStationLatestReading(station) {
-  const sensorId = Array.isArray(station.sensorIds) ? station.sensorIds[0] : null;
-  let payload;
-  try {
-    ({ data: payload } = await axios.get(
-      `${API_BASE}/api/stations/${encodeURIComponent(station._id)}/sensorData?days=1`
-    ));
-  } catch (readingError) {
-    if (!sensorId) throw readingError;
-    const today = new Date().toISOString().split("T")[0];
-    const { data } = await axios.get(`${API_BASE}/api/nodedata/aggregated`, {
-      params: { sensor_id: sensorId, start: today, end: today, resolution: "hourly" },
-    });
-    payload = Array.isArray(data) ? data : data?.data || [];
+  const sensorIds = Array.isArray(station.sensorIds)
+    ? station.sensorIds.filter(Boolean)
+    : [];
+  const end = new Date().toISOString().split("T")[0];
+  const start = new Date(Date.now() - 24 * 3600000).toISOString().split("T")[0];
+
+  if (sensorIds.length) {
+    const responses = await Promise.allSettled(
+      sensorIds.map(async (sensorId) => {
+        const { data } = await axios.get(`${API_BASE}/api/nodedata/aggregated`, {
+          params: { sensor_id: sensorId, start, end, resolution: "hourly" },
+        });
+        return Array.isArray(data) ? data : data?.data || [];
+      })
+    );
+    const entries = responses.flatMap((result) =>
+      result.status === "fulfilled" && Array.isArray(result.value)
+        ? result.value
+        : []
+    );
+    const sorted = [...entries].sort(
+      (a, b) => new Date(b.timestamp) - new Date(a.timestamp)
+    );
+    const latestHourly =
+      sorted.find((entry) => entry && Number.isFinite(Number(entry.pm2p5))) ||
+      sorted[0] ||
+      null;
+    if (latestHourly) return latestHourly;
   }
-  const entries = Array.isArray(payload) ? payload : payload?.data || [];
-  return [...entries].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))[0] || null;
+
+  // Fallback: compute the latest hour's average from raw station sensor data
+  const { data: payload } = await axios.get(
+    `${API_BASE}/api/stations/${encodeURIComponent(station._id)}/sensorData?days=1`
+  );
+  const rawEntries = Array.isArray(payload) ? payload : payload?.data || [];
+  return computeLatestHourlyAverage(rawEntries);
 }
 
 function findStation(stations, identifier) {
@@ -244,16 +328,16 @@ const COLORS = {
   bg: "#f8f9fa",
   white: "#ffffff",
   widgetBorder: "1px solid #e2e8f0",
-  widgetShadow: "0 2px 12px rgba(0,0,0,0.08)",
+  widgetShadow: "none",
   bodyText: "#2d3748",
   mutedLabel: "#64748b",
 };
 
 const DEMO_SCENARIOS = {
   Good: {
-    pm2p5: 12,
-    pm10p0: 22,
-    pm1p0: 8,
+    pm2p5: 42,
+    pm10p0: 85,
+    pm1p0: 28,
     nox: 15,
     voc: 45,
     co2: 420,
@@ -261,33 +345,43 @@ const DEMO_SCENARIOS = {
     humidity: 48,
   },
   Moderate: {
-    pm2p5: 38,
-    pm10p0: 65,
-    pm1p0: 25,
+    pm2p5: 128,
+    pm10p0: 215,
+    pm1p0: 78,
     nox: 42,
     voc: 120,
     co2: 680,
     temperature: 26,
     humidity: 55,
   },
-  Poor: {
-    pm2p5: 72,
-    pm10p0: 145,
-    pm1p0: 48,
+  High: {
+    pm2p5: 178,
+    pm10p0: 265,
+    pm1p0: 112,
     nox: 87,
     voc: 220,
     co2: 890,
     temperature: 29,
     humidity: 62,
   },
-  "Very Poor": {
-    pm2p5: 145,
-    pm10p0: 280,
-    pm1p0: 98,
+  "Very High": {
+    pm2p5: 228,
+    pm10p0: 315,
+    pm1p0: 145,
+    nox: 135,
+    voc: 320,
+    co2: 1050,
+    temperature: 31,
+    humidity: 66,
+  },
+  Hazardous: {
+    pm2p5: 280,
+    pm10p0: 370,
+    pm1p0: 185,
     nox: 168,
     voc: 380,
-    co2: 1100,
-    temperature: 31,
+    co2: 1250,
+    temperature: 32,
     humidity: 68,
   },
 };
@@ -380,8 +474,11 @@ const DEMO_STATIONS = [
 ];
 
 // ─────────────────────────────────────────────
-// 1. classifyAQI
+// 1. classifyAQI — DFFE / SA NAAQS Hourly Average Thresholds (µg/m³)
 // ─────────────────────────────────────────────
+const DFFE_HOURLY_PM25_LIMIT = 103;
+const DFFE_HOURLY_PM10_LIMIT = 190;
+
 function classifyAQI(pm25) {
   const v = Number(pm25);
   if (pm25 == null || !Number.isFinite(v))
@@ -390,39 +487,64 @@ function classifyAQI(pm25) {
       color: "#94a3b8",
       bgColor: "#f1f5f9",
       textColor: "#475569",
-      description: "No PM2.5 reading is available",
+      borderColor: "#cbd5e1",
+      description: "No hourly PM2.5 average is available",
     };
-  if (v <= 25)
+  if (v <= 103)
     return {
       label: "Good",
-      color: "#22c55e",
+      color: "#16a34a",
       bgColor: "#dcfce7",
       textColor: "#15803d",
+      borderColor: "#86efac",
       description: "Air quality is satisfactory",
     };
-  if (v <= 50)
+  if (v <= 153)
     return {
       label: "Moderate",
       color: "#eab308",
       bgColor: "#fef9c3",
-      textColor: "#a16207",
-      description: "Acceptable for most people",
+      textColor: "#854d0e",
+      borderColor: "#fde047",
+      description: "Moderate hourly pollution; sensitive groups should take care",
     };
-  if (v <= 100)
+  if (v <= 203)
     return {
-      label: "Poor",
+      label: "High",
       color: "#f97316",
       bgColor: "#ffedd5",
       textColor: "#c2410c",
+      borderColor: "#fdba74",
       description: "Unhealthy for sensitive groups",
     };
+  if (v <= 253)
+    return {
+      label: "Very High",
+      color: "#ef4444",
+      bgColor: "#fee2e2",
+      textColor: "#b91c1c",
+      borderColor: "#fca5a5",
+      description: "Unhealthy for all groups",
+    };
   return {
-    label: "Very Poor",
-    color: "#ef4444",
-    bgColor: "#fee2e2",
-    textColor: "#b91c1c",
-    description: "Unhealthy for all groups",
+    label: "Hazardous",
+    color: "#a855f7",
+    bgColor: "#f3e8ff",
+    textColor: "#7e22ce",
+    borderColor: "#d8b4fe",
+    description: "Severe air pollution; avoid outdoor exposure",
   };
+}
+
+function classifyPM10Hourly(pm10) {
+  const v = Number(pm10);
+  if (pm10 == null || !Number.isFinite(v))
+    return { label: "Unavailable", color: "#94a3b8" };
+  if (v <= 190) return { label: "Good", color: "#16a34a" };
+  if (v <= 240) return { label: "Moderate", color: "#eab308" };
+  if (v <= 290) return { label: "High", color: "#f97316" };
+  if (v <= 340) return { label: "Very High", color: "#ef4444" };
+  return { label: "Hazardous", color: "#a855f7" };
 }
 
 // ─────────────────────────────────────────────
@@ -518,7 +640,7 @@ function useAirQualityData(
   useEffect(() => {
     if (demoMode) return;
     let cancelled = false;
-    const stationCache = readWidgetCache("sacaqm:widget:joburg-stations");
+    const stationCache = readWidgetCache("sacaqm:widget:joburg-stations:v2");
     const cachedStations = Array.isArray(stationCache?.data) ? stationCache.data.filter(isJohannesburgStation) : [];
     const cachedTarget = findStation(cachedStations, stationId) || (!stationId ? cachedStations[0] : null);
     const cachedReading = cachedTarget ? readWidgetCache(stationReadingCacheKey(cachedTarget._id)) : null;
@@ -554,7 +676,7 @@ function useAirQualityData(
           joburgStations = Array.isArray(stationList)
             ? stationList.filter((station) => (station.visibility === "public" || !station.visibility) && isJohannesburgStation(station))
             : [];
-          writeWidgetCache("sacaqm:widget:joburg-stations", joburgStations);
+          writeWidgetCache("sacaqm:widget:joburg-stations:v2", joburgStations);
         }
         if (cancelled) return;
         setStations(joburgStations);
@@ -584,7 +706,6 @@ function useAirQualityData(
         }
         setSelectedStation(target);
 
-        const sensorId = Array.isArray(target.sensorIds) ? target.sensorIds[0] : null;
         const readingCache = readWidgetCache(stationReadingCacheKey(target._id));
         let latest = readingCache?.data || null;
         if (!readingCache?.fresh) {
@@ -593,6 +714,10 @@ function useAirQualityData(
         }
         if (cancelled) return;
         setLatestReading(latest);
+
+        const sensorId =
+          latest?.sensor_id ||
+          (Array.isArray(target.sensorIds) ? target.sensorIds.find(Boolean) : null);
 
         // Fetch historical aggregated
         if (sensorId) {
@@ -669,7 +794,14 @@ function SkeletonBox({ w = "100%", h = 24, mb = 8, radius = 6 }) {
 // ─────────────────────────────────────────────
 // Widget wrapper
 // ─────────────────────────────────────────────
-function WidgetCard({ children, accentColor = "#22c55e", style = {}, bare = false, className = "" }) {
+function WidgetCard({
+  children,
+  accentColor = "#22c55e",
+  style = {},
+  bare = false,
+  className = "",
+  lastUpdated = null,
+}) {
   return (
     <div
       className={`widget-card${bare ? " widget-card-bare" : ""}${className ? ` ${className}` : ""}`}
@@ -677,23 +809,37 @@ function WidgetCard({ children, accentColor = "#22c55e", style = {}, bare = fals
         background: bare ? "transparent" : COLORS.white,
         borderRadius: bare ? 0 : 16,
         padding: bare ? 0 : "22px",
-        boxShadow: bare ? "none" : "0 8px 24px rgba(15, 23, 42, .07)",
+        boxShadow: "none",
         border: bare ? "none" : "1px solid #e6edf5",
         borderTop: bare ? "none" : `4px solid ${accentColor}`,
         ...style,
       }}
     >
       {children}
-      {!bare && <div
-        style={{
-          marginTop: 16,
-          fontSize: "0.7rem",
-          color: "#8a9ab0",
-          textAlign: "right",
-        }}
-      >
-        Powered by SACAQM · South African Clean Air Quality Monitoring
-      </div>}
+      {!bare && (
+        <div
+          className="widget-card-footer"
+          style={{
+            marginTop: 16,
+            display: "flex",
+            justifyContent: lastUpdated ? "space-between" : "flex-end",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "4px 12px",
+            fontSize: "0.7rem",
+            color: "#8a9ab0",
+          }}
+        >
+          {lastUpdated && (
+            <span className="widget-last-updated" style={{ color: "#64748b" }}>
+              {lastUpdated}
+            </span>
+          )}
+          <span style={{ marginLeft: "auto", textAlign: "right" }}>
+            Powered by SACAQM · South African Clean Air Quality Monitoring
+          </span>
+        </div>
+      )}
     </div>
   );
 }
@@ -720,10 +866,10 @@ function WidgetLabel({ children }) {
 // ─────────────────────────────────────────────
 // 3. CurrentAQIWidget
 // ─────────────────────────────────────────────
-function CurrentAQIWidget({ data, loading, isDemo, station, bare = false }) {
+function CurrentAQIWidget({ data, loading, isDemo, station, bare = false, lastUpdated = null }) {
   const aqi = classifyAQI(data?.pm2p5);
   return (
-    <WidgetCard accentColor={aqi.color} bare={bare} className="aqi-publisher-card">
+    <WidgetCard accentColor={aqi.color} bare={bare} className="aqi-publisher-card" lastUpdated={lastUpdated}>
       <div className="aqi-publisher-brand">
         <div className="aqi-brand-logo" aria-hidden="true"><span>≋</span></div>
         <div className="aqi-brand-name"><strong>SACAQM</strong><small>South African Clean Air Quality Monitoring</small></div>
@@ -745,7 +891,7 @@ function CurrentAQIWidget({ data, loading, isDemo, station, bare = false }) {
               borderRadius: "50%",
               background: aqi.bgColor,
               border: `4px solid ${aqi.color}`,
-              boxShadow: `0 5px 18px ${aqi.color}24`,
+              boxShadow: "none",
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
@@ -766,16 +912,19 @@ function CurrentAQIWidget({ data, loading, isDemo, station, bare = false }) {
             <span style={{ fontSize: "0.6rem", color: aqi.textColor }}>
               µg/m³
             </span>
+            <span style={{ fontSize: "0.52rem", color: aqi.textColor, opacity: 0.85, marginTop: 1 }}>
+              1-hr avg
+            </span>
           </div>
 
           <div className="aqi-summary">
             <div
               className="aqi-alert-kicker"
               style={{
-                color: Number(data?.pm2p5) > 50 ? aqi.color : "#b66a00",
+                color: Number(data?.pm2p5) > DFFE_HOURLY_PM25_LIMIT ? aqi.color : aqi.textColor,
               }}
             >
-              {Number.isFinite(Number(data?.pm2p5)) && Number(data.pm2p5) > 50 ? "AIR QUALITY ALERT" : "AIR QUALITY UPDATE"}
+              {Number.isFinite(Number(data?.pm2p5)) && Number(data.pm2p5) > DFFE_HOURLY_PM25_LIMIT ? "AIR QUALITY ALERT · HOURLY AVG" : "HOURLY AVERAGE · AIR QUALITY"}
             </div>
             <div className="aqi-category-title" style={{ color: aqi.color }}>{aqi.label}</div>
             <div
@@ -788,7 +937,7 @@ function CurrentAQIWidget({ data, loading, isDemo, station, bare = false }) {
               {station?.city || ""}, {station?.province || ""}
             </div>
             <div style={{ fontSize: "0.74rem", color: "#94a3b8", marginTop: 4 }}>
-              Updated:{" "}
+              Hourly avg:{" "}
               {data?.timestamp
                 ? new Date(data.timestamp).toLocaleString()
                 : "N/A"}
@@ -839,7 +988,7 @@ function CurrentAQIWidget({ data, loading, isDemo, station, bare = false }) {
                     color: COLORS.bodyText,
                   }}
                 >
-                  {data?.[key] != null ? data[key].toFixed(1) : "--"}
+                  {Number.isFinite(Number(data?.[key])) ? Number(data[key]).toFixed(1) : "--"}
                   <span
                     style={{
                       fontSize: "0.6rem",
@@ -864,9 +1013,9 @@ function CurrentAQIWidget({ data, loading, isDemo, station, bare = false }) {
 // 4. PollutantConcentrationsWidget
 // ─────────────────────────────────────────────
 const POLLUTANT_CONFIGS = [
-  { key: "pm2p5", label: "PM2.5", unit: "µg/m³", max: 150, color: "#6366f1" },
-  { key: "pm1p0", label: "PM1.0", unit: "µg/m³", max: 100, color: "#8b5cf6" },
-  { key: "pm10p0", label: "PM10", unit: "µg/m³", max: 300, color: "#a855f7" },
+  { key: "pm2p5", label: "PM2.5", unit: "µg/m³", max: 300, color: "#16a34a" },
+  { key: "pm1p0", label: "PM1.0", unit: "µg/m³", max: 250, color: "#8b5cf6" },
+  { key: "pm10p0", label: "PM10", unit: "µg/m³", max: 400, color: "#16a34a" },
   { key: "nox", label: "NOx", unit: "ppb", max: 200, color: "#f59e0b" },
   { key: "voc", label: "VOC", unit: "index", max: 500, color: "#10b981" },
   { key: "co2", label: "CO₂", unit: "ppm", max: 2000, color: "#0ea5e9" },
@@ -876,30 +1025,42 @@ function PollutantConcentrationsWidget({
   data,
   loading,
   initialPollutant = "pm2p5",
+  lastUpdated = null,
 }) {
-const chartData = useMemo(() => {
+  const aqi = classifyAQI(data?.pm2p5);
+
+  const chartData = useMemo(() => {
     if (!data) return null;
-    const vals = POLLUTANT_CONFIGS.map((p) => ({
-      label: p.label,
-      value: data[p.key] ?? 0,
-      pct: Math.min(100, ((data[p.key] ?? 0) / p.max) * 100),
-      color: p.color,
-    }));
+    const vals = POLLUTANT_CONFIGS.map((p) => {
+      const rawVal = Number(data[p.key]);
+      const value = Number.isFinite(rawVal) ? rawVal : 0;
+      const barColor =
+        p.key === "pm2p5"
+          ? classifyAQI(data.pm2p5).color
+          : p.key === "pm10p0"
+            ? classifyPM10Hourly(data.pm10p0).color
+            : p.color;
+      return {
+        label: p.label,
+        value,
+        hasValue: Number.isFinite(rawVal),
+        pct: Math.min(100, (value / p.max) * 100),
+        color: barColor,
+      };
+    });
     return vals;
   }, [data]);
 
-  const aqi = classifyAQI(data?.pm2p5);
-
   return (
-    <WidgetCard accentColor="#6366f1">
-      <WidgetLabel>Pollutant Breakdown</WidgetLabel>
+    <WidgetCard accentColor={aqi.color} lastUpdated={lastUpdated}>
+      <WidgetLabel>Pollutant Breakdown (Hourly Average)</WidgetLabel>
       {loading ? (
         Array.from({ length: 6 }).map((_, i) => <SkeletonBox key={i} h={28} mb={10} />)
       ) : (
         <>
           {/* Bar chart */}
           {chartData &&
-            chartData.map(({ label, value, pct, color }) => (
+            chartData.map(({ label, value, hasValue, pct, color }) => (
               <div key={label} style={{ marginBottom: 10 }}>
                 <div
                   style={{
@@ -913,7 +1074,7 @@ const chartData = useMemo(() => {
                     {label}
                   </span>
                   <span style={{ color: COLORS.mutedLabel }}>
-                    {value.toFixed(1)}{" "}
+                    {hasValue ? value.toFixed(1) : "--"}{" "}
                     {POLLUTANT_CONFIGS.find((p) => p.label === label)?.unit}
                   </span>
                 </div>
@@ -949,7 +1110,7 @@ const chartData = useMemo(() => {
               fontWeight: 600,
             }}
           >
-            Overall Air Quality: {aqi.label} · PM2.5 = {data?.pm2p5?.toFixed(1) ?? "--"} µg/m³
+            Overall Air Quality (1-hr avg): {aqi.label} · PM2.5 = {Number.isFinite(Number(data?.pm2p5)) ? Number(data.pm2p5).toFixed(1) : "--"} µg/m³
           </div>
         </>
       )}
@@ -967,6 +1128,7 @@ function AQTrendChart({
   pollutant,
   onPollutantChange,
   initialTimeRange = "24h",
+  lastUpdated = null,
 }) {
   const [timeRange, setTimeRange] = useState(initialTimeRange);
   useEffect(() => setTimeRange(initialTimeRange), [initialTimeRange]);
@@ -989,11 +1151,22 @@ function AQTrendChart({
     };
   }, [data, timeRange, pollutant]);
 
-  const avgPM = chartPoints.values.length
+  const avgVal = chartPoints.values.length
     ? chartPoints.values.reduce((a, b) => a + b, 0) / chartPoints.values.length
     : 0;
-  const aqi = classifyAQI(pollutant === "pm2p5" ? avgPM : undefined);
-  const lineColor = pollutant === "pm2p5" ? aqi.color : "#6366f1";
+  const lineColor =
+    pollutant === "pm2p5"
+      ? classifyAQI(avgVal).color
+      : pollutant === "pm10p0"
+        ? classifyPM10Hourly(avgVal).color
+        : "#6366f1";
+
+  const dffeThreshold =
+    pollutant === "pm2p5"
+      ? { value: DFFE_HOURLY_PM25_LIMIT, label: `DFFE Hourly Limit (${DFFE_HOURLY_PM25_LIMIT} µg/m³)` }
+      : pollutant === "pm10p0"
+        ? { value: DFFE_HOURLY_PM10_LIMIT, label: `DFFE Hourly Limit (${DFFE_HOURLY_PM10_LIMIT} µg/m³)` }
+        : null;
 
   const chartDataObj = {
     labels: chartPoints.labels,
@@ -1008,12 +1181,12 @@ function AQTrendChart({
         pointRadius: 2,
         pointHoverRadius: 5,
       },
-      // 50 µg/m³ threshold line (only for PM2.5)
-      ...(pollutant === "pm2p5"
+      // DFFE hourly threshold line for PM2.5 and PM10
+      ...(dffeThreshold
         ? [
             {
-              label: "WHO Threshold (50 µg/m³)",
-              data: chartPoints.labels.map(() => 50),
+              label: dffeThreshold.label,
+              data: chartPoints.labels.map(() => dffeThreshold.value),
               borderColor: "#ef4444",
               borderDash: [6, 3],
               borderWidth: 1.5,
@@ -1055,7 +1228,7 @@ function AQTrendChart({
   };
 
   return (
-    <WidgetCard accentColor={lineColor}>
+    <WidgetCard accentColor={lineColor} lastUpdated={lastUpdated}>
       <div
         style={{
           display: "flex",
@@ -1138,10 +1311,10 @@ function AQTrendChart({
 // ─────────────────────────────────────────────
 // 6. StationInfoWidget
 // ─────────────────────────────────────────────
-function StationInfoWidget({ station, loading, isDemo }) {
+function StationInfoWidget({ station, loading, isDemo, lastUpdated = null }) {
   const aqi = classifyAQI(undefined);
   return (
-    <WidgetCard accentColor="#0ea5e9" className="widget-card-station-selector">
+    <WidgetCard accentColor="#0ea5e9" className="widget-card-station-selector" lastUpdated={lastUpdated}>
       <WidgetLabel>Station Information</WidgetLabel>
       {loading ? (
         Array.from({ length: 5 }).map((_, i) => (
@@ -1234,11 +1407,11 @@ function useJohannesburgAverage(stations, refreshSeconds = 300) {
   }, [averageStations, refreshSeconds]);
   return average;
 }
-function AQAlertWidget({ data, alertActive, isDemo, station, loading, averagePm25 }) {
+function AQAlertWidget({ data, alertActive, isDemo, station, loading, averagePm25, lastUpdated = null }) {
   const pm25 = Number(data?.pm2p5);
   const alertPm25 = Number(averagePm25);
   const hasAverage = Number.isFinite(alertPm25);
-  const show = alertActive || (hasAverage && alertPm25 > 50);
+  const show = alertActive || (hasAverage && alertPm25 > DFFE_HOURLY_PM25_LIMIT);
   if (!show) {
     const hasReading = hasAverage;
     return (
@@ -1246,9 +1419,14 @@ function AQAlertWidget({ data, alertActive, isDemo, station, loading, averagePm2
         <div className="aq-alert-icon" aria-hidden="true">{hasReading ? "✓" : "…"}</div>
         <div className="aq-alert-copy">
           <strong>{hasReading ? "Good news, no air quality alerts right now" : loading ? "Checking current air quality alerts" : "Current alert status is unavailable"}</strong>
-          <span>{hasReading ? `Johannesburg average: ${alertPm25.toFixed(1)} ug/m3 PM2.5.` : loading ? "We are loading Johannesburg station readings." : "Please check back shortly for the latest readings."}</span>
+          <span>{hasReading ? `Johannesburg hourly average: ${alertPm25.toFixed(1)} µg/m³ PM2.5.` : loading ? "We are loading Johannesburg station hourly averages." : "Please check back shortly for the latest readings."}</span>
+          {lastUpdated && (
+            <span className="widget-last-updated" style={{ fontSize: "0.7rem", color: "#64748b", marginTop: 2 }}>
+              {lastUpdated}
+            </span>
+          )}
         </div>
-        {data?.timestamp && <time>{new Date(data.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}
+        {!lastUpdated && data?.timestamp && <time>{new Date(data.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}
       </div>
     );
   }
@@ -1258,8 +1436,8 @@ function AQAlertWidget({ data, alertActive, isDemo, station, loading, averagePm2
     <div
       className="aq-alert-banner is-warning"
       style={{
-        background: alertPm25 > 100 ? "#fee2e2" : "#ffedd5",
-        border: `1px solid ${alertPm25 > 100 ? "#fca5a5" : "#fdba74"}`,
+        background: aqi.bgColor,
+        border: `1px solid ${aqi.borderColor}`,
         borderLeft: `4px solid ${aqi.color}`,
         borderRadius: 10,
         padding: "16px 20px",
@@ -1287,7 +1465,7 @@ function AQAlertWidget({ data, alertActive, isDemo, station, loading, averagePm2
             ⚠️ Air Quality Alert — {aqi.label}
           </div>
           <div style={{ fontSize: "0.85rem", color: COLORS.bodyText }}>
-            Johannesburg station average is <strong>{alertPm25.toFixed(1)} ug/m3 PM2.5</strong>.{" "}
+            Johannesburg hourly average is <strong>{alertPm25.toFixed(1)} µg/m³ PM2.5</strong>.{" "}
             {aqi.description}. Sensitive groups including the elderly, children,
             and those with respiratory conditions should limit outdoor
             activities.
@@ -1295,10 +1473,16 @@ function AQAlertWidget({ data, alertActive, isDemo, station, loading, averagePm2
           <div
             style={{ fontSize: "0.75rem", color: COLORS.mutedLabel, marginTop: 6 }}
           >
-            Recorded:{" "}
-            {data?.timestamp
-              ? new Date(data.timestamp).toLocaleString()
-              : "N/A"}
+            {lastUpdated ? (
+              lastUpdated
+            ) : (
+              <>
+                Recorded:{" "}
+                {data?.timestamp
+                  ? new Date(data.timestamp).toLocaleString()
+                  : "N/A"}
+              </>
+            )}
           </div>
         </div>
         {isDemo && (
@@ -1324,9 +1508,10 @@ function AQAlertWidget({ data, alertActive, isDemo, station, loading, averagePm2
 // ─────────────────────────────────────────────
 // 8. EmbedCodeModal
 // ─────────────────────────────────────────────
-function StationSelectorWidget({ stations, station, stationId, onStationChange, data, loading, isDemo }) {
+function StationSelectorWidget({ stations, station, stationId, onStationChange, data, loading, isDemo, lastUpdated = null }) {
+  const aqi = classifyAQI(data?.pm2p5);
   return (
-    <WidgetCard accentColor="#0ea5e9">
+    <WidgetCard accentColor={aqi.color} lastUpdated={lastUpdated}>
       <WidgetLabel>Choose a monitoring station</WidgetLabel>
       <label htmlFor="sacaqm-station-select" className="station-picker-label">STATION</label>
       <select className="station-picker-select" id="sacaqm-station-select" value={stationId || station?._id || ""} onChange={(event) => onStationChange(event.target.value)} disabled={!stations.length}>
@@ -1337,7 +1522,7 @@ function StationSelectorWidget({ stations, station, stationId, onStationChange, 
   );
 }
 
-function WorstStationsWidget({ stations, refreshSeconds = 120 }) {
+function WorstStationsWidget({ stations, refreshSeconds = 120, lastUpdated = null }) {
   const [ranked, setRanked] = useState([]);
   const [selectedStationId, setSelectedStationId] = useState('');
   const [loading, setLoading] = useState(true);
@@ -1385,14 +1570,27 @@ function WorstStationsWidget({ stations, refreshSeconds = 120 }) {
 
   const top = ranked.find((item) => item.station._id === selectedStationId) || ranked[0];
   const condition = top ? classifyAQI(top.value) : null;
-  const isGood = top?.value <= 25;
   return (
-    <WidgetCard accentColor={isGood ? "#16a34a" : "#e63946"} className={`widget-card-worst-stations${isGood ? " is-healthy" : " is-unhealthy"}`}>
-      <WidgetLabel>Highest PM2.5 station</WidgetLabel>
+    <WidgetCard
+      accentColor={condition?.color || "#16a34a"}
+      className="widget-card-worst-stations"
+      lastUpdated={lastUpdated}
+    >
+      <WidgetLabel>Highest PM2.5 station (Hourly Average)</WidgetLabel>
       {loading && !top ? <SkeletonBox h={54} /> : error && !top ? <div role="status" style={{ color: COLORS.mutedLabel, padding: 10 }}>{error}</div> : top ? (
-        <div className="worst-station-compact" aria-live="polite">
+        <div
+          className="worst-station-compact"
+          aria-live="polite"
+          style={{
+            background: condition.bgColor,
+            borderColor: condition.borderColor,
+          }}
+        >
           <div className="worst-station-compact-name"><strong>{top.station.name}</strong><span>{top.station.city || "Johannesburg"}</span></div>
-          <div className="worst-station-compact-value"><strong>{top.value.toFixed(1)}</strong><span>ug/m3 PM2.5 - {condition.label}</span></div>
+          <div className="worst-station-compact-value">
+            <strong style={{ color: condition.textColor }}>{top.value.toFixed(1)}</strong>
+            <span>µg/m³ PM2.5 · {condition.label}</span>
+          </div>
         </div>
       ) : null}
     </WidgetCard>
@@ -1841,8 +2039,8 @@ function DemoControlPanel({
               </div>
               <Slider
                 min={0}
-                max={300}
-                value={demoValues.pm2p5 ?? DEMO_SCENARIOS[demoScenario]?.pm2p5 ?? 12}
+                max={350}
+                value={demoValues.pm2p5 ?? DEMO_SCENARIOS[demoScenario]?.pm2p5 ?? 42}
                 onChange={(_, v) => onDemoValueChange("pm2p5", v)}
                 sx={{ color: "#6366f1" }}
                 size="small"
@@ -1863,8 +2061,8 @@ function DemoControlPanel({
               </div>
               <Slider
                 min={0}
-                max={400}
-                value={demoValues.pm10p0 ?? DEMO_SCENARIOS[demoScenario]?.pm10p0 ?? 22}
+                max={450}
+                value={demoValues.pm10p0 ?? DEMO_SCENARIOS[demoScenario]?.pm10p0 ?? 85}
                 onChange={(_, v) => onDemoValueChange("pm10p0", v)}
                 sx={{ color: "#a855f7" }}
                 size="small"
@@ -2040,6 +2238,20 @@ function EmbeddedWidget({
       window.parent.postMessage({ type: "sacaqm:station-change", stationId: String(nextStationId) }, "*");
     }
   };
+  const updatedAt = latestReading?.timestamp
+    ? new Date(latestReading.timestamp)
+    : null;
+  const isStale =
+    updatedAt && Date.now() - updatedAt.getTime() > 2 * 60 * 60 * 1000;
+  const stationOffline =
+    selectedStation?.isOnline === false ||
+    String(selectedStation?.status || "").toLowerCase() === "offline";
+  const lastUpdatedText = `Last updated: ${
+    updatedAt && !Number.isNaN(updatedAt.getTime())
+      ? updatedAt.toLocaleString()
+      : "No reading available"
+  }${isDemo ? " · DEMONSTRATION DATA" : ""}`;
+
   let widget;
   switch (widgetType) {
     case "pollutants":
@@ -2048,6 +2260,7 @@ function EmbeddedWidget({
           data={latestReading}
           loading={loading}
           initialPollutant={pollutant}
+          lastUpdated={lastUpdatedText}
         />
       );
       break;
@@ -2060,6 +2273,7 @@ function EmbeddedWidget({
           pollutant={activePollutant}
           onPollutantChange={setActivePollutant}
           initialTimeRange={timeRange}
+          lastUpdated={lastUpdatedText}
         />
       );
       break;
@@ -2072,6 +2286,7 @@ function EmbeddedWidget({
           station={selectedStation}
           loading={loading}
           averagePm25={averagePm25}
+          lastUpdated={lastUpdatedText}
         />
       );
       break;
@@ -2081,6 +2296,7 @@ function EmbeddedWidget({
           station={selectedStation}
           loading={loading}
           isDemo={isDemo}
+          lastUpdated={lastUpdatedText}
         />
       );
       break;
@@ -2094,11 +2310,18 @@ function EmbeddedWidget({
           data={latestReading}
           loading={loading}
           isDemo={isDemo}
+          lastUpdated={lastUpdatedText}
         />
       );
       break;
     case "worst-stations":
-      widget = <WorstStationsWidget stations={stations} refreshSeconds={refreshSeconds} />;
+      widget = (
+        <WorstStationsWidget
+          stations={stations}
+          refreshSeconds={refreshSeconds}
+          lastUpdated={lastUpdatedText}
+        />
+      );
       break;
     default:
       widget = (
@@ -2107,18 +2330,10 @@ function EmbeddedWidget({
           loading={loading}
           isDemo={isDemo}
           station={selectedStation}
+          lastUpdated={lastUpdatedText}
         />
       );
   }
-
-  const updatedAt = latestReading?.timestamp
-    ? new Date(latestReading.timestamp)
-    : null;
-  const isStale =
-    updatedAt && Date.now() - updatedAt.getTime() > 10 * 60 * 1000;
-  const stationOffline =
-    selectedStation?.isOnline === false ||
-    String(selectedStation?.status || "").toLowerCase() === "offline";
 
   return (
     <main
@@ -2134,7 +2349,7 @@ function EmbeddedWidget({
     >
       <style>{`
         html, body, #root { margin: 0; min-height: 100%; background: ${isDark ? "#0f172a" : "#ffffff"}; }
-        [data-theme="dark"] .widget-card { box-shadow: 0 2px 12px rgba(0,0,0,.35); }
+        [data-theme="dark"] .widget-card { box-shadow: none; }
       `}</style>
       {warnings.map((warning) => (
         <div
@@ -2194,25 +2409,11 @@ function EmbeddedWidget({
             fontSize: "0.78rem",
           }}
         >
-          This reading is over 10 minutes old; it may be the station's last
+          This hourly average is over 2 hours old; it may be the station's last
           known measurement.
         </div>
       )}
       {widget}
-      <div
-        style={{
-          marginTop: 8,
-          textAlign: "right",
-          color: isDark ? "#94a3b8" : "#64748b",
-          fontSize: "0.72rem",
-        }}
-      >
-        Last updated:{" "}
-        {updatedAt && !Number.isNaN(updatedAt.getTime())
-          ? updatedAt.toLocaleString()
-          : "No reading available"}
-        {isDemo && " · DEMONSTRATION DATA"}
-      </div>
     </main>
   );
 }
@@ -2826,8 +3027,9 @@ function OurCityNewsLayout({
               >
                 This widget is powered by the SACAQM open API, integrating
                 real-time sensor data from community-deployed IoT nodes across
-                Gauteng. Data is updated continuously. PM2.5 thresholds follow
-                SANS 1929 and WHO 2021 guidelines.
+                Gauteng. Widgets display hourly average values, and PM2.5/PM10
+                colour thresholds follow South African DFFE (NAAQS) 1-hour
+                guidelines.
               </p>
             </div>
 
@@ -3037,7 +3239,7 @@ export default function OurCityNewsWidget() {
 
   const handleTriggerAlert = useCallback(() => {
     setAlertActive(true);
-    setDemoValues((prev) => ({ ...prev, pm2p5: 155, pm10p0: 300, nox: 160 }));
+    setDemoValues((prev) => ({ ...prev, pm2p5: 228, pm10p0: 315, nox: 160 }));
     setSnackbar({ open: true, message: "⚠️ Pollution alert triggered!", severity: "warning" });
   }, []);
 
