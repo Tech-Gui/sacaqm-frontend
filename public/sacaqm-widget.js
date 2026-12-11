@@ -23,7 +23,7 @@
         iframe.loading = "lazy";
         iframe.width = "100%";
         iframe.height =
-          widget === "alert"
+          widget === "agent-alert" ? "260" : widget === "alert-signup" ? "310" : widget === "alert"
             ? "180"
             : widget === "pollutants"
               ? "380"

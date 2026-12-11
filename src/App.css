@@ -390,3 +390,337 @@
 .worst-station-compact-value { display: flex; align-items: baseline; gap: 6px; flex-shrink: 0; }
 .worst-station-compact-value strong { color: #16a34a; font-size: 1.35rem; line-height: 1; }
 .worst-station-compact-value span { color: #68778b; font-size: .68rem; }
+
+/* Agentic AI Air Quality Alert widget */
+.agent-alert-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.agent-alert-header > div {
+  margin-bottom: 0 !important;
+  text-align: left !important;
+}
+.agent-ai-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: .66rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.agent-alert-empty {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: .82rem;
+}
+.agent-alert-clear {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid #a9dfbd;
+  border-radius: 12px;
+  background: #f0faf3;
+  color: #166534;
+}
+.agent-alert-clear-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 50%;
+  background: #16a34a;
+  color: #fff;
+  font-size: 1.05rem;
+  font-weight: 900;
+}
+.agent-alert-clear-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.agent-alert-clear-copy strong { font-size: .9rem; color: #15803d; }
+.agent-alert-clear-copy span { font-size: .78rem; color: #475569; line-height: 1.45; }
+.agent-alert-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.agent-alert-tab {
+  padding: 4px 10px;
+  border: 1px solid #d4dfeb;
+  border-radius: 999px;
+  background: #fff;
+  color: #475569;
+  font-size: .72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.agent-alert-tab.is-active {
+  border-color: #1e293b;
+  background: #1e293b;
+  color: #fff;
+}
+.agent-alert-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid #fca5a5;
+  border-radius: 12px;
+  flex-wrap: wrap;
+}
+.agent-alert-station {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.agent-alert-kicker {
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.agent-alert-station strong {
+  font-size: 1.05rem;
+  color: #0f172a;
+}
+.agent-alert-meta {
+  font-size: .74rem;
+  color: #475569;
+}
+.agent-alert-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.agent-alert-metric strong {
+  font-size: 1.65rem;
+  font-weight: 850;
+  line-height: 1;
+}
+.agent-alert-metric > span:nth-child(2) {
+  font-size: .68rem;
+  color: #475569;
+}
+.agent-alert-band {
+  margin-top: 3px;
+  padding: 2px 8px;
+  border: 1px solid;
+  border-radius: 999px;
+  font-size: .66rem;
+  font-weight: 700;
+}
+.agent-alert-reasoning {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  background: #f8fbff;
+}
+.agent-alert-reasoning-title {
+  margin-bottom: 5px;
+  color: #1d4ed8;
+  font-size: .7rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.agent-alert-reasoning p {
+  margin: 0;
+  color: #334155;
+  font-size: .82rem;
+  line-height: 1.55;
+}
+.agent-alert-toggle {
+  margin-top: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #0284c7;
+  font-size: .76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.agent-alert-toggle:hover { text-decoration: underline; }
+
+/* Alert Sign-up widget (Email & WhatsApp) */
+.signup-widget-header {
+  margin-bottom: 14px;
+}
+.signup-widget-kicker {
+  display: inline-block;
+  margin-bottom: 5px;
+  color: #0284c7;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.signup-widget-title {
+  margin: 0 0 6px;
+  color: #0f172a;
+  font-size: 1.12rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.signup-widget-subtitle {
+  margin: 0 0 10px;
+  color: #475569;
+  font-size: .84rem;
+  line-height: 1.5;
+}
+.signup-channel-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.signup-channel-badge {
+  padding: 3px 10px;
+  border: 1px solid #bae6fd;
+  border-radius: 999px;
+  background: #f0f9ff;
+  color: #0369a1;
+  font-size: .7rem;
+  font-weight: 700;
+}
+.signup-widget-form {
+  display: grid;
+  gap: 12px;
+}
+.signup-field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.signup-field {
+  display: grid;
+  gap: 5px;
+}
+.signup-field label {
+  color: #334155;
+  font-size: .74rem;
+  font-weight: 700;
+}
+.signup-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  background: #fbfdff;
+  color: #0f172a;
+  font: inherit;
+  font-size: .88rem;
+  outline: none;
+  box-shadow: none;
+  transition: border-color 160ms ease;
+}
+.signup-field input:focus {
+  border-color: #0ea5e9;
+  background: #fff;
+}
+.signup-error-msg {
+  padding: 8px 11px;
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  background: #fee2e2;
+  color: #991b1b;
+  font-size: .78rem;
+  font-weight: 600;
+}
+.signup-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.signup-submit-btn {
+  padding: 10px 20px;
+  border: none;
+  border-radius: 9px;
+  background: #0f172a;
+  color: #fff;
+  font-size: .85rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: none;
+}
+.signup-submit-btn:hover:not(:disabled) {
+  background: #0284c7;
+}
+.signup-submit-btn:disabled {
+  opacity: .65;
+  cursor: not-allowed;
+}
+.signup-privacy-note {
+  color: #64748b;
+  font-size: .72rem;
+}
+.signup-success-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid #a9dfbd;
+  border-radius: 12px;
+  background: #f0faf3;
+}
+.signup-success-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 50%;
+  background: #16a34a;
+  color: #fff;
+  font-size: 1.05rem;
+  font-weight: 900;
+}
+.signup-success-copy {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.signup-success-copy strong { color: #15803d; font-size: .9rem; }
+.signup-success-copy span { color: #334155; font-size: .8rem; line-height: 1.45; }
+.signup-success-copy small { color: #64748b; font-size: .72rem; }
+.signup-reset-btn {
+  padding: 6px 12px;
+  border: 1px solid #86efac;
+  border-radius: 8px;
+  background: #fff;
+  color: #15803d;
+  font-size: .75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (max-width: 560px) {
+  .signup-field-grid {
+    grid-template-columns: 1fr;
+  }
+  .agent-alert-metric {
+    align-items: flex-start;
+  }
+}

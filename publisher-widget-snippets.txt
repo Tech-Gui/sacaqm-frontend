@@ -99,6 +99,30 @@ JAVASCRIPT:
 <div data-sacaqm-widget data-widget="worst-stations" data-theme="light"></div>
 
 
+8. AGENTIC AI AIR QUALITY ALERT
+-------------------------------
+Displays AI-verified pollution incidents and investigation summaries detected
+across Johannesburg over the past 24 hours. No station value is needed.
+
+IFRAME:
+<iframe src="https://YOUR_DEPLOYED_WIDGET_HOST/#/news-widgets?widget=agent-alert&embed=1&theme=light" width="100%" height="260" loading="lazy" frameborder="0" title="SACAQM Agentic AI Air Quality Alert"></iframe>
+
+JAVASCRIPT:
+<div data-sacaqm-widget data-widget="agent-alert" data-theme="light"></div>
+
+
+9. PERSONALISED ALERT SIGN-UP (EMAIL & WHATSAPP)
+------------------------------------------------
+Lets readers enter their name and email to subscribe for personalised email
+and WhatsApp air quality alerts. No station value is needed.
+
+IFRAME:
+<iframe src="https://YOUR_DEPLOYED_WIDGET_HOST/#/news-widgets?widget=alert-signup&embed=1&theme=light" width="100%" height="310" loading="lazy" frameborder="0" title="SACAQM Personalised Alert Sign-up"></iframe>
+
+JAVASCRIPT:
+<div data-sacaqm-widget data-widget="alert-signup" data-theme="light"></div>
+
+
 SHARED JAVASCRIPT LOADER
 ------------------------
 Include this once if the page uses one or more JAVASCRIPT snippets above.

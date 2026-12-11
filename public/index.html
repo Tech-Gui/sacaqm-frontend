@@ -38,19 +38,36 @@
 
       To begin the development, run `npm start` or `yarn start`.
       To create a production bundle, use `npm run build` or `yarn build`.
-    <!-- Botpress Webchat Implementation -->
-    <script src="https://cdn.botpress.cloud/webchat/v3.6/inject.js"></script>
-    <script src="https://files.bpcontent.cloud/2026/07/20/13/20260720132522-H0PSTREH.js" defer></script>
+    -->
+
+    <!-- Chatbot Route Visibility Control (hidden by default on all non-env-dashboard routes, including embedded widgets) -->
+    <style id="chatbot-route-visibility">
+      #sacaqm-chat-fab,
+      [id*="bp-webchat"],
+      [id*="bp-widget"],
+      [class*="bpFab"],
+      [class*="bpWebchat"],
+      iframe[src*="botpress"],
+      iframe[src*="bpcontent"] {
+        display: none !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+    </style>
 
     <!-- ═══════════════════════════════════════════════════
-         SACAQM Bot — Premium Sky-Blue Gradient Theme
-         Injects into: shadow DOM · iframe · host DOM
+         SACAQM Bot — Loaded ONLY on #/env-dashboard
+         Never loads or injects styles on embedded news widgets
          ═══════════════════════════════════════════════════ -->
     <script>
     (function () {
+      function isEnvDashboardRoute() {
+        var hash = window.location.hash || "";
+        return hash.indexOf("#/env-dashboard") === 0;
+      }
 
       /* ─────────────────────────────────────────────────
-         1.  THEME CSS  (injected everywhere we can reach)
+         1.  THEME CSS  (injected only on #/env-dashboard)
          ───────────────────────────────────────────────── */
       var CSS = [
         "@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap');",
@@ -168,9 +185,6 @@
         "::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#38bdf8,#6366f1);border-radius:4px}",
       ].join('\n');
 
-      /* ─────────────────────────────────────────────────
-         2.  INJECT everywhere possible
-         ───────────────────────────────────────────────── */
       var injected = [];
       function injectInto(root) {
         if (!root || injected.indexOf(root) !== -1) return;
@@ -184,26 +198,16 @@
       }
 
       function sweep() {
-        /* a) Shadow roots anywhere in the host page */
+        if (!isEnvDashboardRoute()) return;
         document.querySelectorAll('*').forEach(function(el) {
           if (el.shadowRoot) injectInto(el.shadowRoot);
         });
-        /* b) Same-origin iframes */
         document.querySelectorAll('iframe').forEach(function(f) {
           try { if (f.contentDocument) injectInto(f.contentDocument); } catch(e) {}
         });
-        /* c) Direct host-page injection (if Botpress renders in main DOM) */
         injectInto(document);
       }
 
-      /* Watch for Botpress elements being added dynamically */
-      var mo = new MutationObserver(function() { sweep(); huntFab(); });
-      mo.observe(document.documentElement, { childList: true, subtree: true });
-
-      /* ─────────────────────────────────────────────────
-         3.  FAB HUNTER — walks ALL shadow roots recursively
-             and force-styles the toggle button via inline JS
-         ───────────────────────────────────────────────── */
       var FAB_STYLE = [
         'background:linear-gradient(135deg,#38bdf8 0%,#6366f1 100%)',
         'box-shadow:0 8px 32px rgba(56,189,248,.55)',
@@ -217,7 +221,6 @@
         '0%,100%{box-shadow:0 8px 32px rgba(56,189,248,.55),0 0 0 0 rgba(56,189,248,.4)}' +
         '60%{box-shadow:0 8px 32px rgba(56,189,248,.55),0 0 0 16px rgba(56,189,248,0)}}';
 
-      /* inject the keyframe into a given root so the animation plays */
       function injectFabKf(root) {
         var appNode = root.host ? root : root.head || root.body || root;
         if (appNode && !appNode._bpkf) {
@@ -228,14 +231,10 @@
         }
       }
 
-      /* walk a root (document or shadowRoot) and style every FAB-like element */
       function walkAndStyle(root) {
-        if (!root) return;
+        if (!root || !isEnvDashboardRoute()) return;
         try {
-          /* inject keyframe so animation works */
           injectFabKf(root);
-
-          /* target by known Botpress class fragments & role */
           var sels = [
             '.webchat-toggle-button',
             '[class*="toggle"]',
@@ -252,8 +251,6 @@
               });
             } catch(e) {}
           });
-
-          /* also recurse into any nested shadow roots */
           root.querySelectorAll('*').forEach(function(el) {
             if (el.shadowRoot) walkAndStyle(el.shadowRoot);
           });
@@ -261,18 +258,27 @@
       }
 
       function huntFab() {
-        /* start from document */
+        if (!isEnvDashboardRoute()) return;
         walkAndStyle(document);
-        /* also walk any top-level shadow roots */
         document.querySelectorAll('*').forEach(function(el) {
           if (el.shadowRoot) walkAndStyle(el.shadowRoot);
         });
       }
 
-      /* ─────────────────────────────────────────────────
-         4.  JS CONFIG API  (official Botpress theming)
-         ───────────────────────────────────────────────── */
+      function hideOriginalBotpressFab() {
+        document.querySelectorAll('*').forEach(function(el) {
+          if (el.shadowRoot) {
+            ['.webchat-toggle-button', '[class*="toggle"]', '[class*="Fab"]'].forEach(function(sel) {
+              el.shadowRoot.querySelectorAll(sel).forEach(function(f) {
+                f.style.cssText = 'display:none!important;';
+              });
+            });
+          }
+        });
+      }
+
       function applyConfig() {
+        if (!isEnvDashboardRoute()) return;
         if (window.botpress && typeof window.botpress.config === 'function') {
           window.botpress.config({
             configuration: {
@@ -286,18 +292,43 @@
           });
           sweep();
           huntFab();
+          hideOriginalBotpressFab();
         } else {
           setTimeout(applyConfig, 350);
         }
       }
 
-      window.addEventListener('load', function() {
-        applyConfig();
-        setTimeout(function(){ sweep(); huntFab(); }, 800);
-        setTimeout(function(){ sweep(); huntFab(); }, 2000);
-        setTimeout(function(){ sweep(); huntFab(); }, 4000);
-      });
+      var botpressInitialized = false;
+      function initBotpressForDashboard() {
+        if (botpressInitialized || !isEnvDashboardRoute()) return;
+        botpressInitialized = true;
 
+        var mo = new MutationObserver(function() {
+          if (!isEnvDashboardRoute()) return;
+          sweep();
+          huntFab();
+          hideOriginalBotpressFab();
+        });
+        mo.observe(document.documentElement, { childList: true, subtree: true });
+
+        var injectScript = document.createElement('script');
+        injectScript.src = 'https://cdn.botpress.cloud/webchat/v3.6/inject.js';
+        injectScript.onload = function() {
+          if (!isEnvDashboardRoute()) return;
+          var configScript = document.createElement('script');
+          configScript.src = 'https://files.bpcontent.cloud/2026/07/20/13/20260720132522-H0PSTREH.js';
+          configScript.defer = true;
+          document.body.appendChild(configScript);
+          applyConfig();
+          setTimeout(function() { sweep(); huntFab(); hideOriginalBotpressFab(); }, 800);
+          setTimeout(function() { sweep(); huntFab(); hideOriginalBotpressFab(); }, 2000);
+          setTimeout(function() { sweep(); huntFab(); hideOriginalBotpressFab(); }, 4000);
+        };
+        document.body.appendChild(injectScript);
+      }
+
+      window.__sacaqmIsEnvDashboard = isEnvDashboardRoute;
+      window.__sacaqmInitBotpress = initBotpressForDashboard;
     })();
     </script>
 
@@ -391,8 +422,6 @@
         }
       }
 
-
-
       /* ── Ripple on click ─────────────────────────────── */
       .sacaqm-ripple {
         position: absolute;
@@ -466,6 +495,7 @@
       var fab    = document.getElementById('sacaqm-chat-fab');
       var fabBtn = document.getElementById('sacaqm-fab-btn');
       var isOpen = false;
+      var eventsAttached = false;
 
       /* ── Ripple effect ── */
       fabBtn.addEventListener('click', function(e) {
@@ -491,11 +521,16 @@
         }
       });
 
-      /* ── Sync with Botpress open/close events ── */
+      /* ── Sync with Botpress open/close events (only on env-dashboard) ── */
       function attachEvents() {
-        if (!window.botpress || !window.botpress.on) {
-          setTimeout(attachEvents, 400); return;
+        if (eventsAttached || !window.__sacaqmIsEnvDashboard || !window.__sacaqmIsEnvDashboard()) {
+          return;
         }
+        if (!window.botpress || !window.botpress.on) {
+          setTimeout(attachEvents, 400);
+          return;
+        }
+        eventsAttached = true;
         try {
           window.botpress.on('webchat:opened', function() {
             isOpen = true; fab.classList.add('open');
@@ -506,53 +541,29 @@
         } catch(e) {}
       }
 
-      window.addEventListener('load', function() {
-        attachEvents();
-        /* Hide original Botpress FAB */
-        var hide = function() {
-          document.querySelectorAll('*').forEach(function(el) {
-            if (el.shadowRoot) {
-              ['.webchat-toggle-button','[class*="toggle"]','[class*="Fab"]'].forEach(function(sel) {
-                el.shadowRoot.querySelectorAll(sel).forEach(function(f) {
-                  f.style.cssText = 'display:none!important;';
-                });
-              });
-            }
-          });
-        };
-        setTimeout(hide, 800);
-        setTimeout(hide, 2000);
-      });
-    })();
-    </script>
+      var HIDE_CSS =
+        '#sacaqm-chat-fab, [id*="bp-webchat"], [id*="bp-widget"], [class*="bpFab"], [class*="bpWebchat"], iframe[src*="botpress"], iframe[src*="bpcontent"] { display: none !important; visibility: hidden !important; pointer-events: none !important; }';
 
-    <!-- Chatbot Route Visibility Control -->
-    <style id="chatbot-route-visibility">
-      #sacaqm-chat-fab, [id*="bp-webchat"] { display: none !important; }
-    </style>
-    <script>
-      (function() {
-        function updateVisibility() {
-          var style = document.getElementById('chatbot-route-visibility');
-          // Allow only on /env-dashboard
-          if (window.location.hash.indexOf('#/env-dashboard') === 0) {
-            style.textContent = '';
-          } else {
-            style.textContent = '#sacaqm-chat-fab, [id*="bp-webchat"] { display: none !important; }';
-            
-            // Close bot if leaving the page
-            var fab = document.getElementById('sacaqm-chat-fab');
-            if (fab && fab.classList.contains('open') && window.botpress) {
-              try { window.botpress.close(); } catch(e) {}
-              fab.classList.remove('open');
-            }
+      function updateVisibility() {
+        var style = document.getElementById('chatbot-route-visibility');
+        if (window.__sacaqmIsEnvDashboard && window.__sacaqmIsEnvDashboard()) {
+          style.textContent = '';
+          if (window.__sacaqmInitBotpress) window.__sacaqmInitBotpress();
+          attachEvents();
+        } else {
+          style.textContent = HIDE_CSS;
+          if (fab && fab.classList.contains('open') && window.botpress) {
+            try { window.botpress.close(); } catch(e) {}
+            fab.classList.remove('open');
+            isOpen = false;
           }
         }
-        window.addEventListener('hashchange', updateVisibility);
-        window.addEventListener('load', updateVisibility);
-        updateVisibility();
-      })();
+      }
+
+      window.addEventListener('hashchange', updateVisibility);
+      window.addEventListener('load', updateVisibility);
+      updateVisibility();
+    })();
     </script>
   </body>
 </html>
-

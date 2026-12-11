@@ -60,14 +60,27 @@ ChartJS.register(
 // Constants
 // ─────────────────────────────────────────────
 const API_BASE = (process.env.REACT_APP_API_BASE || "https://try-again-test-isaiah.app.cern.ch").replace(/\/$/, "");
+const AGENT_BASE = (process.env.REACT_APP_AGENT_BASE || "https://ai-agent-deploy-ai-agent.app.cern.ch").replace(/\/$/, "");
 const NEWS_WIDGET_BASE_URL = (process.env.REACT_APP_WIDGET_BASE_URL || window.location.origin).replace(/\/$/, "");
 const WIDGET_CACHE_TTL_MS = 5 * 60 * 1000;
-const WIDGET_TYPES = ["current-aqi", "pollutants", "trend", "alert", "station-info", "station-selector", "worst-stations"];
+const WIDGET_TYPES = [
+  "current-aqi",
+  "pollutants",
+  "trend",
+  "alert",
+  "agent-alert",
+  "alert-signup",
+  "station-info",
+  "station-selector",
+  "worst-stations",
+];
 const WIDGET_OPTIONS = [
-  { value: "current-aqi", label: "Current air quality", description: "Latest PM2.5 reading and air quality category." },
-  { value: "pollutants", label: "Pollutant breakdown", description: "Latest readings across the available pollutants." },
-  { value: "trend", label: "Pollution trend", description: "Historical readings over a selectable time range." },
-  { value: "alert", label: "Air quality alert", description: "Shows a notice when PM2.5 exceeds the alert level." },
+  { value: "current-aqi", label: "Current air quality", description: "Latest hourly PM2.5 average and air quality category." },
+  { value: "pollutants", label: "Pollutant breakdown", description: "Latest hourly averages across the available pollutants." },
+  { value: "trend", label: "Pollution trend", description: "Historical hourly readings over a selectable time range." },
+  { value: "alert", label: "Air quality alert", description: "Shows a notice when Johannesburg hourly PM2.5 exceeds the DFFE limit." },
+  { value: "agent-alert", label: "Agentic AI air quality alert", description: "Displays AI-verified pollution incidents and investigation summaries from the past 24 hours." },
+  { value: "alert-signup", label: "Personalised alert sign-up", description: "Lets readers subscribe with their name and email for personalised email and WhatsApp air quality alerts." },
   { value: "station-info", label: "Station information", description: "Location and details for a monitoring station." },
   { value: "station-selector", label: "Choose a station", description: "Lets readers choose a station and view its latest air quality." },
   { value: "worst-stations", label: "Highest pollution stations", description: "Shows the highest PM2.5 stations and rotates through them automatically." },
@@ -1596,6 +1609,457 @@ function WorstStationsWidget({ stations, refreshSeconds = 120, lastUpdated = nul
     </WidgetCard>
   );
 }
+function parseAgentEventTimestamp(raw) {
+  if (!raw) return null;
+  const str = String(raw).trim();
+  if (!str) return null;
+  const normalized = /[zZ]|[+-]\d{2}:?\d{2}$/.test(str)
+    ? str
+    : `${str.replace(" ", "T")}Z`;
+  const dt = new Date(normalized);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+function AgenticAIAlertWidget({
+  stations = [],
+  refreshSeconds = 300,
+  isDemo = false,
+  alertActive = false,
+  selectedStation = null,
+  latestReading = null,
+  lastUpdated = null,
+}) {
+  const [alerts, setAlerts] = useState([]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [loading, setLoading] = useState(!isDemo);
+  const [error, setError] = useState("");
+  const [checkedAt, setCheckedAt] = useState(null);
+
+  const stationById = useMemo(() => {
+    const map = new Map();
+    stations.forEach((st) => {
+      if (st?._id) map.set(String(st._id), st);
+    });
+    return map;
+  }, [stations]);
+
+  useEffect(() => {
+    if (isDemo) {
+      const demoPm = Number(latestReading?.pm2p5);
+      const shouldShow = alertActive || (Number.isFinite(demoPm) && demoPm > DFFE_HOURLY_PM25_LIMIT);
+      if (shouldShow) {
+        const val = Number.isFinite(demoPm) && demoPm > DFFE_HOURLY_PM25_LIMIT ? demoPm : 178.4;
+        setAlerts([
+          {
+            id: "demo-agent-alert-1",
+            stationId: selectedStation?._id || "demo-slovoville",
+            stationName: selectedStation?.name || "Slovoville",
+            city: selectedStation?.city || "Soweto",
+            province: selectedStation?.province || "Gauteng",
+            metric: "pm2p5",
+            value: val,
+            confidence: 92,
+            timestamp: new Date().toISOString(),
+            conclusion:
+              "Sustained hourly PM2.5 elevation confirmed across neighbouring Johannesburg nodes under low wind-speed conditions. Localised dispersion is limited; sensitive groups should minimise prolonged outdoor exposure.",
+          },
+        ]);
+      } else {
+        setAlerts([]);
+      }
+      setSelectedIndex(0);
+      setExpanded(false);
+      setError("");
+      setCheckedAt(new Date());
+      setLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const cacheKey = "sacaqm:widget:agent-alerts:v1";
+
+    const normalizeEvents = (rawEvents) => {
+      const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
+      return (Array.isArray(rawEvents) ? rawEvents : [])
+        .map((e) => {
+          const dt = parseAgentEventTimestamp(e?.timestamp);
+          const matchedStation = e?.station_id ? stationById.get(String(e.station_id)) : null;
+          const stationName =
+            matchedStation?.name || e?.station_name || e?.station_id || "Monitoring Station";
+          return {
+            id: e?._id || `${e?.station_id || "st"}-${e?.timestamp || ""}`,
+            stationId: e?.station_id || "",
+            stationName,
+            city: matchedStation?.city || "",
+            province: matchedStation?.province || "",
+            metric: e?.metric || "pm2p5",
+            value: e?.value != null && Number.isFinite(Number(e.value)) ? Number(e.value) : null,
+            confidence:
+              e?.confidence != null && Number.isFinite(Number(e.confidence))
+                ? Math.round(Number(e.confidence))
+                : null,
+            decision: String(e?.decision || "").toLowerCase(),
+            timestamp: dt ? dt.toISOString() : null,
+            timestampMs: dt ? dt.getTime() : 0,
+            conclusion: String(e?.conclusion || "").trim(),
+            _stationRef: matchedStation || { name: stationName },
+          };
+        })
+        .filter(
+          (item) =>
+            item.decision === "alert" &&
+            item.timestampMs >= oneDayAgo &&
+            !isLteStation(item._stationRef)
+        )
+        .sort((a, b) => b.timestampMs - a.timestampMs);
+    };
+
+    const loadAgentAlerts = async () => {
+      const cached = readWidgetCache(cacheKey);
+      if (Array.isArray(cached?.data)) {
+        setAlerts(normalizeEvents(cached.data));
+        setCheckedAt(new Date(cached.savedAt));
+        setLoading(false);
+        if (cached.fresh) {
+          setError("");
+          return;
+        }
+      }
+
+      try {
+        let rawEvents = null;
+        try {
+          const { data } = await axios.get(`${AGENT_BASE}/api/events`, {
+            params: { limit: 50 },
+            timeout: 15000,
+          });
+          rawEvents = Array.isArray(data?.events) ? data.events : Array.isArray(data) ? data : [];
+        } catch {
+          const { data } = await axios.get(`${API_BASE}/api/agent-events`, {
+            params: { days: 1, limit: 50 },
+            timeout: 15000,
+          });
+          rawEvents = Array.isArray(data?.events) ? data.events : Array.isArray(data) ? data : [];
+        }
+        if (cancelled) return;
+        writeWidgetCache(cacheKey, rawEvents);
+        setAlerts(normalizeEvents(rawEvents));
+        setSelectedIndex(0);
+        setCheckedAt(new Date());
+        setError("");
+      } catch {
+        if (cancelled) return;
+        if (!Array.isArray(cached?.data)) {
+          setError("Could not load Agentic AI alert status right now.");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadAgentAlerts();
+    const timer = window.setInterval(loadAgentAlerts, refreshSeconds * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isDemo, alertActive, latestReading, selectedStation, stationById, refreshSeconds]);
+
+  const active = alerts[selectedIndex] || alerts[0] || null;
+  const aqi = active && active.value != null ? classifyAQI(active.value) : null;
+  const accentColor = active
+    ? aqi && active.value > DFFE_HOURLY_PM25_LIMIT
+      ? aqi.color
+      : "#dc2626"
+    : "#16a34a";
+
+  const footerTimestamp = active?.timestamp
+    ? `Last updated: ${new Date(active.timestamp).toLocaleString()}${isDemo ? " · DEMONSTRATION DATA" : ""}`
+    : checkedAt
+      ? `Last updated: ${checkedAt.toLocaleString()}${isDemo ? " · DEMONSTRATION DATA" : ""}`
+      : lastUpdated;
+
+  const fullConclusion = active?.conclusion || "";
+  const isLongConclusion = fullConclusion.length > 240;
+  const displayConclusion =
+    isLongConclusion && !expanded
+      ? `${fullConclusion.slice(0, 240).trimEnd()}…`
+      : fullConclusion;
+
+  return (
+    <WidgetCard
+      accentColor={accentColor}
+      className="widget-card-agent-alert"
+      lastUpdated={footerTimestamp}
+    >
+      <div className="agent-alert-header">
+        <WidgetLabel>Agentic AI Air Quality Alert</WidgetLabel>
+        <span className="agent-ai-pill">AI Verified · 24h</span>
+      </div>
+
+      {loading && !active ? (
+        <>
+          <SkeletonBox h={42} mb={10} />
+          <SkeletonBox h={56} mb={0} />
+        </>
+      ) : error && !active ? (
+        <div role="status" className="agent-alert-empty">
+          {error}
+        </div>
+      ) : !active ? (
+        <div className="agent-alert-clear" role="status">
+          <div className="agent-alert-clear-icon" aria-hidden="true">✓</div>
+          <div className="agent-alert-clear-copy">
+            <strong>No Active AI-Verified Alerts</strong>
+            <span>
+              The SACAQM Agentic AI monitor has not detected any verified air
+              quality incidents across Johannesburg in the past 24 hours.
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="agent-alert-body" aria-live="polite">
+          {alerts.length > 1 && (
+            <div className="agent-alert-tabs" role="tablist" aria-label="Active AI alerts">
+              {alerts.slice(0, 5).map((item, idx) => (
+                <button
+                  key={item.id || idx}
+                  type="button"
+                  role="tab"
+                  aria-selected={idx === selectedIndex}
+                  className={`agent-alert-tab${idx === selectedIndex ? " is-active" : ""}`}
+                  onClick={() => {
+                    setSelectedIndex(idx);
+                    setExpanded(false);
+                  }}
+                >
+                  {item.stationName}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div
+            className="agent-alert-summary"
+            style={{
+              background: aqi?.bgColor || "#fee2e2",
+              borderColor: aqi?.borderColor || "#fca5a5",
+            }}
+          >
+            <div className="agent-alert-station">
+              <div className="agent-alert-kicker" style={{ color: aqi?.textColor || "#b91c1c" }}>
+                AI INCIDENT DETECTED
+                {active.confidence != null ? ` · ${active.confidence}% CONFIDENCE` : ""}
+              </div>
+              <strong>{active.stationName}</strong>
+              <span className="agent-alert-meta">
+                {[active.city, active.province].filter(Boolean).join(", ")}
+                {active.city || active.province ? " · " : ""}
+                {active.timestamp
+                  ? `Detected ${new Date(active.timestamp).toLocaleString([], {
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}`
+                  : "Past 24 hours"}
+              </span>
+            </div>
+
+            {active.value != null && (
+              <div className="agent-alert-metric">
+                <strong style={{ color: aqi?.textColor || "#b91c1c" }}>
+                  {active.value.toFixed(1)}
+                </strong>
+                <span>µg/m³ PM2.5</span>
+                {aqi && (
+                  <span
+                    className="agent-alert-band"
+                    style={{
+                      background: "#ffffff",
+                      color: aqi.textColor,
+                      borderColor: aqi.borderColor,
+                    }}
+                  >
+                    {aqi.label}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {fullConclusion && (
+            <div className="agent-alert-reasoning">
+              <div className="agent-alert-reasoning-title">AI Agent Assessment</div>
+              <p>{displayConclusion}</p>
+              {isLongConclusion && (
+                <button
+                  type="button"
+                  className="agent-alert-toggle"
+                  onClick={() => setExpanded((prev) => !prev)}
+                >
+                  {expanded ? "Show less" : "Read full AI analysis"}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </WidgetCard>
+  );
+}
+
+function AlertSignupWidget({ isDemo = false }) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [submitted, setSubmitted] = useState(null);
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setErrorMsg("");
+
+    const trimmedName = name.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+
+    if (trimmedName.length < 2) {
+      setErrorMsg("Please enter your name.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setErrorMsg("Please enter a valid email address.");
+      return;
+    }
+
+    if (isDemo) {
+      setSubmitted({
+        name: trimmedName,
+        email: trimmedEmail,
+        message:
+          "Subscribed in demonstration mode — live submissions save your email for personalised email and WhatsApp alerts.",
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const { data } = await axios.post(`${API_BASE}/api/alert-subscribers`, {
+        name: trimmedName,
+        email: trimmedEmail,
+        source: "news-widget",
+      });
+      setSubmitted({
+        name: trimmedName,
+        email: trimmedEmail,
+        message:
+          data?.message ||
+          "You're subscribed for personalised email and WhatsApp air quality alerts!",
+      });
+    } catch (err) {
+      setErrorMsg(
+        err?.response?.data?.message ||
+          "Could not complete your sign-up right now. Please try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <WidgetCard accentColor="#0ea5e9" className="widget-card-alert-signup">
+      <div className="signup-widget-header">
+        <span className="signup-widget-kicker">PERSONALISED AIR QUALITY ALERTS</span>
+        <h3 className="signup-widget-title">Get Email &amp; WhatsApp Pollution Alerts</h3>
+        <p className="signup-widget-subtitle">
+          Enter your name and email to subscribe for personalised SACAQM email
+          and WhatsApp air quality alerts.
+        </p>
+        <div className="signup-channel-badges" aria-label="Alert channels">
+          <span className="signup-channel-badge">Email Alerts</span>
+          <span className="signup-channel-badge">WhatsApp Alerts</span>
+        </div>
+      </div>
+
+      {submitted ? (
+        <div className="signup-success-box" role="status">
+          <div className="signup-success-icon" aria-hidden="true">✓</div>
+          <div className="signup-success-copy">
+            <strong>Thanks, {submitted.name}!</strong>
+            <span>{submitted.message}</span>
+            <small>{submitted.email}</small>
+          </div>
+          <button
+            type="button"
+            className="signup-reset-btn"
+            onClick={() => {
+              setSubmitted(null);
+              setName("");
+              setEmail("");
+              setErrorMsg("");
+            }}
+          >
+            Sign up another email
+          </button>
+        </div>
+      ) : (
+        <form className="signup-widget-form" onSubmit={handleSubmit} noValidate>
+          <div className="signup-field-grid">
+            <div className="signup-field">
+              <label htmlFor="sacaqm-signup-name">Name</label>
+              <input
+                id="sacaqm-signup-name"
+                type="text"
+                name="name"
+                autoComplete="name"
+                placeholder="Your full name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={submitting}
+                required
+              />
+            </div>
+            <div className="signup-field">
+              <label htmlFor="sacaqm-signup-email">Email</label>
+              <input
+                id="sacaqm-signup-email"
+                type="email"
+                name="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                disabled={submitting}
+                required
+              />
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div className="signup-error-msg" role="alert">
+              {errorMsg}
+            </div>
+          )}
+
+          <div className="signup-actions">
+            <button
+              type="submit"
+              className="signup-submit-btn"
+              disabled={submitting}
+            >
+              {submitting ? "Subscribing…" : "Subscribe for Alerts"}
+            </button>
+            <span className="signup-privacy-note">
+              Free community service · Unsubscribe anytime
+            </span>
+          </div>
+        </form>
+      )}
+    </WidgetCard>
+  );
+}
+
 function EmbedCodeModal({ open, onClose, stationId, widgetType = "current-aqi" }) {
   const [copied, setCopied] = useState(null);
   const [copyError, setCopyError] = useState("");
@@ -1612,6 +2076,8 @@ function EmbedCodeModal({ open, onClose, stationId, widgetType = "current-aqi" }
     pollutants: 380,
     trend: 300,
     alert: 180,
+    "agent-alert": 260,
+    "alert-signup": 310,
     "station-info": 280,
     "station-selector": 380,
     "worst-stations": 160,
@@ -1619,9 +2085,10 @@ function EmbedCodeModal({ open, onClose, stationId, widgetType = "current-aqi" }
   const station = stationId || "STATION_ID";
   const type = selectedType;
   const height = heightByWidget[type] || 320;
+  const needsStation = !["worst-stations", "agent-alert", "alert-signup"].includes(type);
 
   const iframeCode = `<iframe
-  src="${NEWS_WIDGET_BASE_URL}/#/news-widgets?station=${encodeURIComponent(station)}&widget=${type}&embed=1&theme=light"
+  src="${NEWS_WIDGET_BASE_URL}/#/news-widgets?${needsStation ? `station=${encodeURIComponent(station)}&` : ""}widget=${type}&embed=1&theme=light"
   width="100%"
   height="${height}"
   loading="lazy"
@@ -1631,8 +2098,7 @@ function EmbedCodeModal({ open, onClose, stationId, widgetType = "current-aqi" }
 
   const jsCode = `<div
   data-sacaqm-widget
-  data-widget="${type}"
-  data-station="${station}"
+  data-widget="${type}"${needsStation ? `\n  data-station="${station}"` : ""}
   data-theme="light"></div>
 <script src="${NEWS_WIDGET_BASE_URL}/sacaqm-widget.js" async></script>`;
 
@@ -2290,6 +2756,22 @@ function EmbeddedWidget({
         />
       );
       break;
+    case "agent-alert":
+      widget = (
+        <AgenticAIAlertWidget
+          stations={stations}
+          refreshSeconds={refreshSeconds}
+          isDemo={isDemo}
+          alertActive={alertActive}
+          selectedStation={selectedStation}
+          latestReading={latestReading}
+          lastUpdated={lastUpdatedText}
+        />
+      );
+      break;
+    case "alert-signup":
+      widget = <AlertSignupWidget isDemo={isDemo} />;
+      break;
     case "station-info":
       widget = (
         <StationInfoWidget
@@ -2335,12 +2817,15 @@ function EmbeddedWidget({
       );
   }
 
+  const isStandaloneWidget = widgetType === "alert-signup";
+  const isCompactHeight = ["worst-stations", "agent-alert", "alert-signup"].includes(widgetType);
+
   return (
     <main
       data-theme={theme}
       style={{
         boxSizing: "border-box",
-        minHeight: widgetType === "worst-stations" ? "auto" : "100vh",
+        minHeight: isCompactHeight ? "auto" : "100vh",
         padding: 12,
         background: isDark ? "#0f172a" : "#ffffff",
         color: isDark ? "#e2e8f0" : COLORS.bodyText,
@@ -2367,7 +2852,7 @@ function EmbeddedWidget({
           {warning}
         </div>
       ))}
-      {error && (
+      {!isStandaloneWidget && error && (
         <div
           role="alert"
           style={{
@@ -2382,7 +2867,7 @@ function EmbeddedWidget({
           {error}
         </div>
       )}
-      {stationOffline && latestReading && (
+      {!isStandaloneWidget && stationOffline && latestReading && (
         <div
           role="status"
           style={{
@@ -2397,7 +2882,7 @@ function EmbeddedWidget({
           This station is offline. Showing its last known reading.
         </div>
       )}
-      {isStale && !stationOffline && latestReading && (
+      {!isStandaloneWidget && isStale && !stationOffline && latestReading && (
         <div
           role="status"
           style={{
@@ -2842,6 +3327,26 @@ function OurCityNewsLayout({
               loading={loading}
               averagePm25={averagePm25}
             />
+
+            <section style={{ marginBottom: 24 }}>
+              <div style={{ fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "0.1em", color: COLORS.mutedLabel, borderTop: "2px solid #e2e8f0", paddingTop: 10, marginBottom: 12, fontWeight: 600 }}>
+                🤖 Live Agentic AI Embed · Verified Incident Alerts
+              </div>
+              <AgenticAIAlertWidget
+                stations={stations}
+                isDemo={isDemo}
+                alertActive={alertActive}
+                selectedStation={selectedStation}
+                latestReading={latestReading}
+              />
+            </section>
+
+            <section style={{ marginBottom: 24 }}>
+              <div style={{ fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "0.1em", color: COLORS.mutedLabel, borderTop: "2px solid #e2e8f0", paddingTop: 10, marginBottom: 12, fontWeight: 600 }}>
+                ✉️ Alert Sign-up Embed · Personalised Email &amp; WhatsApp Alerts
+              </div>
+              <AlertSignupWidget isDemo={isDemo} />
+            </section>
 
             {/* ── Article body paragraph 2 ── */}
             <p
