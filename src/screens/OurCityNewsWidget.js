@@ -1628,6 +1628,8 @@ function AgenticAIAlertWidget({
   selectedStation = null,
   latestReading = null,
   lastUpdated = null,
+  hideWhenClear = false,
+  onVisibilityChange = null,
 }) {
   const [alerts, setAlerts] = useState([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -1767,6 +1769,26 @@ function AgenticAIAlertWidget({
   }, [isDemo, alertActive, latestReading, selectedStation, stationById, refreshSeconds]);
 
   const active = alerts[selectedIndex] || alerts[0] || null;
+  const hasVisibleAlert = Boolean(active);
+
+  useEffect(() => {
+    if (!hideWhenClear) return;
+    if (onVisibilityChange) onVisibilityChange(hasVisibleAlert);
+    if (window.parent !== window) {
+      window.parent.postMessage(
+        { type: "sacaqm:visibility", visible: hasVisibleAlert },
+        "*"
+      );
+      if (!hasVisibleAlert) {
+        window.parent.postMessage({ type: "sacaqm:resize", height: 0 }, "*");
+      }
+    }
+  }, [hideWhenClear, hasVisibleAlert, onVisibilityChange]);
+
+  if (hideWhenClear && !hasVisibleAlert) {
+    return null;
+  }
+
   const aqi = active && active.value != null ? classifyAQI(active.value) : null;
   const accentColor = active
     ? aqi && active.value > DFFE_HOURLY_PM25_LIMIT
@@ -2660,16 +2682,24 @@ function EmbeddedWidget({
 }) {
   const isDark = theme === "dark";
   const [activePollutant, setActivePollutant] = useState(pollutant);
+  const [agentAlertVisible, setAgentAlertVisible] = useState(false);
+  const isHiddenAlert = widgetType === "agent-alert" && !agentAlertVisible;
 
   useEffect(() => setActivePollutant(pollutant), [pollutant]);
 
   useEffect(() => {
     if (window.parent === window) return undefined;
     const reportHeight = () => {
+      const height = isHiddenAlert
+        ? 0
+        : Math.max(
+            document.body?.scrollHeight || 0,
+            document.documentElement.scrollHeight
+          );
       window.parent.postMessage(
         {
           type: "sacaqm:resize",
-          height: document.documentElement.scrollHeight,
+          height,
         },
         "*"
       );
@@ -2691,7 +2721,7 @@ function EmbeddedWidget({
         window.removeEventListener("resize", reportHeight);
       }
     };
-  }, []);
+  }, [isHiddenAlert]);
 
   const handleStationChange = (nextStationId) => {
     onStationChange(nextStationId);
@@ -2766,6 +2796,8 @@ function EmbeddedWidget({
           selectedStation={selectedStation}
           latestReading={latestReading}
           lastUpdated={lastUpdatedText}
+          hideWhenClear={true}
+          onVisibilityChange={setAgentAlertVisible}
         />
       );
       break;
@@ -2817,7 +2849,7 @@ function EmbeddedWidget({
       );
   }
 
-  const isStandaloneWidget = widgetType === "alert-signup";
+  const isStandaloneWidget = widgetType === "alert-signup" || widgetType === "agent-alert";
   const isCompactHeight = ["worst-stations", "agent-alert", "alert-signup"].includes(widgetType);
 
   return (
@@ -2826,14 +2858,14 @@ function EmbeddedWidget({
       style={{
         boxSizing: "border-box",
         minHeight: isCompactHeight ? "auto" : "100vh",
-        padding: 12,
-        background: isDark ? "#0f172a" : "#ffffff",
+        padding: isHiddenAlert ? 0 : 12,
+        background: isHiddenAlert ? "transparent" : isDark ? "#0f172a" : "#ffffff",
         color: isDark ? "#e2e8f0" : COLORS.bodyText,
         fontFamily: "system-ui, -apple-system, sans-serif",
       }}
     >
       <style>{`
-        html, body, #root { margin: 0; min-height: 100%; background: ${isDark ? "#0f172a" : "#ffffff"}; }
+        html, body, #root { margin: 0; min-height: ${isCompactHeight ? "auto" : "100%"}; background: ${isHiddenAlert ? "transparent" : isDark ? "#0f172a" : "#ffffff"}; }
         [data-theme="dark"] .widget-card { box-shadow: none; }
       `}</style>
       {warnings.map((warning) => (
