@@ -13,8 +13,10 @@
         const station = container.dataset.station || "";
         const theme = container.dataset.theme || "light";
         const hiddenUntilAlert = widget === "agent-alert";
+        const demoAlert = container.dataset.demoAlert === "1";
         const params = new URLSearchParams({ widget, embed: "1", theme });
         if (station) params.set("station", station);
+        if (demoAlert) params.set("demoAlert", "1");
         const appUrl = new URL("/", script.src);
         appUrl.hash = `/news-widgets?${params.toString()}`;
 

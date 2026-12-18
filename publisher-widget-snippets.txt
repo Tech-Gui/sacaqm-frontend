@@ -110,7 +110,7 @@ JAVASCRIPT (RECOMMENDED FOR AUTO-HIDE):
 <div data-sacaqm-widget data-widget="agent-alert" data-theme="light"></div>
 
 IFRAME:
-<iframe src="https://YOUR_DEPLOYED_WIDGET_HOST/#/news-widgets?widget=agent-alert&embed=1&theme=light" width="100%" height="260" loading="lazy" frameborder="0" title="SACAQM Agentic AI Air Quality Alert"></iframe>
+<iframe src="https://YOUR_DEPLOYED_WIDGET_HOST/#/news-widgets?widget=agent-alert&embed=1&theme=light" width="100%" height="170" loading="lazy" frameborder="0" title="SACAQM Agentic AI Air Quality Alert"></iframe>
 
 
 9. PERSONALISED ALERT SIGN-UP (EMAIL & WHATSAPP)

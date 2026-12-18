@@ -327,6 +327,7 @@ function parseWidgetConfig(search) {
     station: params.get("station"),
     widgetType,
     embed: params.get("embed") === "1",
+    demoAlert: params.get("demoAlert") === "1",
     theme,
     pollutant,
     timeRange,
@@ -1197,17 +1198,17 @@ function AQTrendChart({
       // DFFE hourly threshold line for PM2.5 and PM10
       ...(dffeThreshold
         ? [
-            {
-              label: dffeThreshold.label,
-              data: chartPoints.labels.map(() => dffeThreshold.value),
-              borderColor: "#ef4444",
-              borderDash: [6, 3],
-              borderWidth: 1.5,
-              pointRadius: 0,
-              fill: false,
-              tension: 0,
-            },
-          ]
+          {
+            label: dffeThreshold.label,
+            data: chartPoints.labels.map(() => dffeThreshold.value),
+            borderColor: "#ef4444",
+            borderDash: [6, 3],
+            borderWidth: 1.5,
+            pointRadius: 0,
+            fill: false,
+            tension: 0,
+          },
+        ]
         : []),
     ],
   };
@@ -1803,10 +1804,10 @@ function AgenticAIAlertWidget({
       : lastUpdated;
 
   const fullConclusion = active?.conclusion || "";
-  const isLongConclusion = fullConclusion.length > 240;
+  const isLongConclusion = fullConclusion.length > 115;
   const displayConclusion =
     isLongConclusion && !expanded
-      ? `${fullConclusion.slice(0, 240).trimEnd()}…`
+      ? `${fullConclusion.slice(0, 115).trimEnd()}…`
       : fullConclusion;
 
   return (
@@ -1880,11 +1881,11 @@ function AgenticAIAlertWidget({
                 {active.city || active.province ? " · " : ""}
                 {active.timestamp
                   ? `Detected ${new Date(active.timestamp).toLocaleString([], {
-                      month: "short",
-                      day: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}`
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}`
                   : "Past 24 hours"}
               </span>
             </div>
@@ -1913,17 +1914,19 @@ function AgenticAIAlertWidget({
 
           {fullConclusion && (
             <div className="agent-alert-reasoning">
-              <div className="agent-alert-reasoning-title">AI Agent Assessment</div>
-              <p>{displayConclusion}</p>
-              {isLongConclusion && (
-                <button
-                  type="button"
-                  className="agent-alert-toggle"
-                  onClick={() => setExpanded((prev) => !prev)}
-                >
-                  {expanded ? "Show less" : "Read full AI analysis"}
-                </button>
-              )}
+              <p>
+                <strong className="agent-alert-reasoning-inline">AI summary: </strong>
+                {displayConclusion}
+                {isLongConclusion && (
+                  <button
+                    type="button"
+                    className="agent-alert-toggle"
+                    onClick={() => setExpanded((prev) => !prev)}
+                  >
+                    {expanded ? "Less" : "More"}
+                  </button>
+                )}
+              </p>
             </div>
           )}
         </div>
@@ -1982,7 +1985,7 @@ function AlertSignupWidget({ isDemo = false }) {
     } catch (err) {
       setErrorMsg(
         err?.response?.data?.message ||
-          "Could not complete your sign-up right now. Please try again."
+        "Could not complete your sign-up right now. Please try again."
       );
     } finally {
       setSubmitting(false);
@@ -2098,7 +2101,7 @@ function EmbedCodeModal({ open, onClose, stationId, widgetType = "current-aqi" }
     pollutants: 380,
     trend: 300,
     alert: 180,
-    "agent-alert": 260,
+    "agent-alert": 170,
     "alert-signup": 310,
     "station-info": 280,
     "station-selector": 380,
@@ -2313,6 +2316,8 @@ function EmbedCodeModal({ open, onClose, stationId, widgetType = "current-aqi" }
 function DemoControlPanel({
   demoMode,
   onToggleDemo,
+  demoAgentAlert,
+  onToggleDemoAgentAlert,
   demoScenario,
   onScenarioChange,
   demoValues,
@@ -2421,7 +2426,7 @@ function DemoControlPanel({
         )}
 
         {/* Toggle live/demo */}
-        <div style={{ marginBottom: 20 }}>
+        <div style={{ marginBottom: 12 }}>
           <FormControlLabel
             control={
               <Switch
@@ -2436,6 +2441,35 @@ function DemoControlPanel({
               </span>
             }
           />
+        </div>
+
+        {/* Toggle simulated Agentic AI Alert (works in Live or Demo mode for presentations) */}
+        <div
+          style={{
+            marginBottom: 20,
+            padding: "10px 12px",
+            borderRadius: 8,
+            background: demoAgentAlert ? "#fef2f2" : "#f8fafc",
+            border: `1px solid ${demoAgentAlert ? "#fecaca" : "#e2e8f0"}`,
+          }}
+        >
+          <FormControlLabel
+            control={
+              <Switch
+                checked={Boolean(demoAgentAlert)}
+                onChange={(e) => onToggleDemoAgentAlert(e.target.checked)}
+                color="error"
+              />
+            }
+            label={
+              <span style={{ fontSize: "0.82rem", fontWeight: 700, color: demoAgentAlert ? "#b91c1c" : COLORS.bodyText }}>
+                Simulate Agentic AI Alert
+              </span>
+            }
+          />
+          <div style={{ fontSize: "0.7rem", color: COLORS.mutedLabel, marginTop: 2 }}>
+            Widget stays hidden until an alert triggers. Flip on to present.
+          </div>
         </div>
 
         {demoMode && (
@@ -2693,9 +2727,9 @@ function EmbeddedWidget({
       const height = isHiddenAlert
         ? 0
         : Math.max(
-            document.body?.scrollHeight || 0,
-            document.documentElement.scrollHeight
-          );
+          document.body?.scrollHeight || 0,
+          document.documentElement.scrollHeight
+        );
       window.parent.postMessage(
         {
           type: "sacaqm:resize",
@@ -2710,11 +2744,14 @@ function EmbeddedWidget({
         : new ResizeObserver(reportHeight);
     if (observer) {
       observer.observe(document.documentElement);
+      if (document.body) observer.observe(document.body);
     } else {
       window.addEventListener("resize", reportHeight);
     }
     reportHeight();
+    const rafId = window.requestAnimationFrame(reportHeight);
     return () => {
+      window.cancelAnimationFrame(rafId);
       if (observer) {
         observer.disconnect();
       } else {
@@ -2742,11 +2779,10 @@ function EmbeddedWidget({
   const stationOffline =
     selectedStation?.isOnline === false ||
     String(selectedStation?.status || "").toLowerCase() === "offline";
-  const lastUpdatedText = `Last updated: ${
-    updatedAt && !Number.isNaN(updatedAt.getTime())
+  const lastUpdatedText = `Last updated: ${updatedAt && !Number.isNaN(updatedAt.getTime())
       ? updatedAt.toLocaleString()
       : "No reading available"
-  }${isDemo ? " · DEMONSTRATION DATA" : ""}`;
+    }${isDemo ? " · DEMONSTRATION DATA" : ""}`;
 
   let widget;
   switch (widgetType) {
@@ -2944,6 +2980,7 @@ function OurCityNewsLayout({
   error,
   isDemo,
   alertActive,
+  demoAgentAlert,
   averagePm25,
   selectedStationId,
   onStationChange,
@@ -2952,6 +2989,7 @@ function OurCityNewsLayout({
 }) {
   const [embedOpen, setEmbedOpen] = useState(false);
   const [trendPollutant, setTrendPollutant] = useState("pm2p5");
+  const [agentAlertVisible, setAgentAlertVisible] = useState(false);
 
   const aqi = classifyAQI(latestReading?.pm2p5);
   const today = new Date().toLocaleDateString("en-ZA", {
@@ -3360,16 +3398,31 @@ function OurCityNewsLayout({
               averagePm25={averagePm25}
             />
 
-            <section style={{ marginBottom: 24 }}>
-              <div style={{ fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "0.1em", color: COLORS.mutedLabel, borderTop: "2px solid #e2e8f0", paddingTop: 10, marginBottom: 12, fontWeight: 600 }}>
-                🤖 Live Agentic AI Embed · Verified Incident Alerts
-              </div>
+            <section style={{ marginBottom: agentAlertVisible ? 24 : 0 }}>
+              {agentAlertVisible && (
+                <div
+                  style={{
+                    fontSize: "0.72rem",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.1em",
+                    color: COLORS.mutedLabel,
+                    borderTop: "2px solid #e2e8f0",
+                    paddingTop: 10,
+                    marginBottom: 12,
+                    fontWeight: 600,
+                  }}
+                >
+                  🤖 Live Agentic AI Embed · Verified Incident Alert
+                </div>
+              )}
               <AgenticAIAlertWidget
                 stations={stations}
-                isDemo={isDemo}
-                alertActive={alertActive}
+                isDemo={isDemo || demoAgentAlert}
+                alertActive={alertActive || demoAgentAlert}
                 selectedStation={selectedStation}
                 latestReading={latestReading}
+                hideWhenClear={true}
+                onVisibilityChange={setAgentAlertVisible}
               />
             </section>
 
@@ -3749,6 +3802,7 @@ export default function OurCityNewsWidget() {
   const [demoValues, setDemoValues] = useState({});
   const [selectedStationId, setSelectedStationId] = useState(config.station);
   const [alertActive, setAlertActive] = useState(false);
+  const [demoAgentAlert, setDemoAgentAlert] = useState(config.demoAlert);
   const [panelOpen, setPanelOpen] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: "", severity: "info" });
 
@@ -3784,6 +3838,7 @@ export default function OurCityNewsWidget() {
     setDemoScenario("Good");
     setDemoValues({});
     setAlertActive(false);
+    setDemoAgentAlert(false);
     setSnackbar({ open: true, message: "Demo reset to Good scenario", severity: "success" });
   }, []);
 
@@ -3851,8 +3906,8 @@ export default function OurCityNewsWidget() {
         stationId={selectedStation?._id || ""}
         onStationChange={setSelectedStationId}
         refreshSeconds={config.refreshSeconds}
-        isDemo={demoMode}
-        alertActive={alertActive}
+        isDemo={demoMode || config.demoAlert}
+        alertActive={alertActive || config.demoAlert}
         averagePm25={averagePm25}
         warnings={config.warnings}
       />
@@ -3870,6 +3925,7 @@ export default function OurCityNewsWidget() {
         error={error}
         isDemo={demoMode}
         alertActive={alertActive}
+        demoAgentAlert={demoAgentAlert}
         averagePm25={averagePm25}
         selectedStationId={selectedStationId}
         onStationChange={setSelectedStationId}
@@ -3883,6 +3939,8 @@ export default function OurCityNewsWidget() {
       <DemoControlPanel
         demoMode={demoMode}
         onToggleDemo={setDemoMode}
+        demoAgentAlert={demoAgentAlert}
+        onToggleDemoAgentAlert={setDemoAgentAlert}
         demoScenario={demoScenario}
         onScenarioChange={handleScenarioChange}
         demoValues={demoValues}
